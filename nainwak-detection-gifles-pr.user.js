@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.1.0
-// @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR).
+// @version      1.2.0
+// @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/jeu/detect.php*
 // @match        *://www.nainwak.com/jeu/deplac.php*
 // @match        *://www.nainwak.com/jeu/index.php*
@@ -19,7 +19,8 @@
     var PR_CACHE_KEY = 'nainwak-pr-ridicule';
     var PR_CACHE_TTL = 30 * 60 * 1000;
     var MY_PR_CACHE_KEY = 'nainwak-my-pr';
-    var MY_PR_CACHE_TTL = 5 * 60 * 1000;
+    var MY_PR_CACHE_TTL = 60 * 60 * 1000;
+    var SLAPS_CACHE_KEY = 'nainwak-slap-counter';
     var MAX_SCORE_PAGES = 10;
     var PANEL_ID = 'nainwak-gifles-panel';
     var INFO_CLASS = 'nainwak-detect-info';
@@ -34,7 +35,7 @@
         return decodeEntities(name)
             .replace(/\\(.)/g, '$1')
             .normalize('NFD')
-            .replace(/[̀-ͯ]/g, '')
+            .replace(/[\u0300-\u036f]/g, '')
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, ' ')
             .trim();
@@ -204,6 +205,63 @@
             });
     }
 
+    function loadSlaps() {
+        try {
+            var s = JSON.parse(localStorage.getItem(SLAPS_CACHE_KEY) || 'null');
+            if (s && typeof s === 'object') return s;
+        } catch (e) { /* stockage indisponible */ }
+        return { given: {}, givenSeen: 0, received: 0, receivedSeen: 0 };
+    }
+
+    function saveSlaps(slaps) {
+        try {
+            localStorage.setItem(SLAPS_CACHE_KEY, JSON.stringify(slaps));
+        } catch (e) { /* stockage indisponible */ }
+    }
+
+    function registerGifleEvents(myName) {
+        var slaps = loadSlaps();
+        var text = (document.body ? document.body.textContent : '').replace(/ /g, ' ');
+        var myKey = myName ? normalizeName(myName) : null;
+
+        var givenMatches = text.match(/tu as gifl[ée] [^!]+!/gi) || [];
+        if (myKey) {
+            var re = new RegExp('([^!]+?) a gifl[ée] ([^!]+)!', 'gi');
+            var m;
+            while ((m = re.exec(text)) !== null) {
+                if (normalizeName(m[1]) === myKey) givenMatches.push(m[0]);
+            }
+        }
+        if (givenMatches.length > slaps.givenSeen) {
+            var diff = givenMatches.length - slaps.givenSeen;
+            var targets = givenMatches.slice(slaps.givenSeen);
+            targets.slice(0, diff).forEach(function (eventText) {
+                var t = /tu as gifl[ée] (.+?) !/i.exec(eventText) || /a gifl[ée] (.+?) !/i.exec(eventText);
+                if (t) {
+                    var key = normalizeName(t[1]);
+                    if (key) slaps.given[key] = (slaps.given[key] || 0) + 1;
+                }
+            });
+            slaps.givenSeen = givenMatches.length;
+        }
+
+        var receivedMatches = text.match(/[^!]+ t'a gifl[ée] !/gi) || [];
+        if (receivedMatches.length > slaps.receivedSeen) {
+            slaps.received += receivedMatches.length - slaps.receivedSeen;
+            slaps.receivedSeen = receivedMatches.length;
+        }
+
+        saveSlaps(slaps);
+        return slaps;
+    }
+
+    function effectivePr(prMap, slaps, name) {
+        var base = prMap[normalizeName(name)];
+        if (typeof base !== 'number') return undefined;
+        var key = normalizeName(name);
+        return Math.max(0, base - (slaps.given[key] || 0));
+    }
+
     function isGiflable(myPr, targetPr) {
         if (typeof myPr !== 'number' || typeof targetPr !== 'number') return false;
         return targetPr >= myPr + 5 && targetPr >= 2 * myPr;
@@ -238,11 +296,13 @@
         return blocks;
     }
 
-    function annotate(nains, prMap, myPr) {
+    function annotate(nains, prMap, myPr, slaps, myName) {
         document.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
         var oldPanel = document.getElementById(PANEL_ID);
         if (oldPanel) oldPanel.remove();
         document.querySelectorAll('.giflable').forEach(function (el) { el.classList.remove('giflable'); });
+
+        var adjustedMyPr = (typeof myPr === 'number') ? Math.max(0, myPr - slaps.received) : myPr;
 
         var byName = {};
         nains.forEach(function (n) { byName[normalizeName(n.nom)] = n; });
@@ -257,8 +317,8 @@
             if (!m) return;
             var nain = byName[normalizeName(m[1].trim())];
             if (!nain) return;
-            var pr = prMap[normalizeName(nain.nom)];
-            var giflable = isGiflable(myPr, pr);
+            var pr = effectivePr(prMap, slaps, nain.nom);
+            var giflable = isGiflable(adjustedMyPr, pr);
             var span = document.createElement('span');
             span.className = INFO_CLASS;
             var prText = (typeof pr === 'number') ? 'PR : ' + pr : 'PR : ?';
@@ -271,7 +331,7 @@
             }
         });
 
-        if (blocks.length) insertPanel(giflables, blocks[0], myPr);
+        if (blocks.length) insertPanel(giflables, blocks[0], adjustedMyPr);
     }
 
     function insertPanel(giflables, beforeBlock, myPr) {
@@ -295,7 +355,7 @@
         refresh.addEventListener('click', function () {
             var nains = parseTabavat(document.documentElement.innerHTML);
             Promise.all([loadPrMap(true), loadMyPr(true)]).then(function (results) {
-                annotate(nains, results[0], results[1]);
+                annotate(nains, results[0], results[1], registerGifleEvents(), undefined);
             });
         });
         panel.appendChild(refresh);
@@ -308,7 +368,7 @@
         if (!nains.length) return;
         injectStyle();
         Promise.all([loadPrMap(false), loadMyPr(false)]).then(function (results) {
-            annotate(nains, results[0], results[1]);
+            annotate(nains, results[0], results[1], registerGifleEvents(), undefined);
         });
     }
 
