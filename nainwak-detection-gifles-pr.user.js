@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.0.0
-// @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler.
+// @version      1.1.0
+// @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR).
 // @match        *://www.nainwak.com/jeu/detect.php*
 // @match        *://www.nainwak.com/jeu/deplac.php*
 // @match        *://www.nainwak.com/jeu/index.php*
@@ -18,6 +18,8 @@
 
     var PR_CACHE_KEY = 'nainwak-pr-ridicule';
     var PR_CACHE_TTL = 30 * 60 * 1000;
+    var MY_PR_CACHE_KEY = 'nainwak-my-pr';
+    var MY_PR_CACHE_TTL = 5 * 60 * 1000;
     var MAX_SCORE_PAGES = 10;
     var PANEL_ID = 'nainwak-gifles-panel';
     var INFO_CLASS = 'nainwak-detect-info';
@@ -83,7 +85,7 @@
                     id: fields[0],
                     nom: fields[2],
                     attaquable: fields[11] === 'o',
-                    giflable: fields[12] === 'o'
+                    actionPossible: fields[12] === 'o'
                 });
             }
         }
@@ -165,6 +167,48 @@
         });
     }
 
+    function parseMyPr(html) {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var rows = doc.querySelectorAll('.bloc-perso tr');
+        for (var i = 0; i < rows.length; i++) {
+            var label = rows[i].querySelector('.bloc_droit');
+            if (!label) continue;
+            if (!/ridicule/i.test(label.textContent || '')) continue;
+            var value = rows[i].querySelector('td b');
+            if (!value) continue;
+            var m = /(\d+)/.exec(value.textContent || '');
+            if (m) return parseInt(m[1], 10);
+        }
+        return null;
+    }
+
+    function loadMyPr(forceRefresh) {
+        var cached = null;
+        try { cached = JSON.parse(localStorage.getItem(MY_PR_CACHE_KEY) || 'null'); } catch (e) { cached = null; }
+        if (!forceRefresh && cached && typeof cached.pr === 'number' && Date.now() - cached.ts < MY_PR_CACHE_TTL) {
+            return Promise.resolve(cached.pr);
+        }
+        return fetch(location.origin + '/jeu/perso.php', { credentials: 'include' })
+            .then(function (r) { return r.text(); })
+            .then(function (html) {
+                var pr = parseMyPr(html);
+                if (pr !== null) {
+                    try {
+                        localStorage.setItem(MY_PR_CACHE_KEY, JSON.stringify({ ts: Date.now(), pr: pr }));
+                    } catch (e) { /* stockage indisponible */ }
+                }
+                return pr;
+            })
+            .catch(function () {
+                return cached && typeof cached.pr === 'number' ? cached.pr : null;
+            });
+    }
+
+    function isGiflable(myPr, targetPr) {
+        if (typeof myPr !== 'number' || typeof targetPr !== 'number') return false;
+        return targetPr >= myPr + 5 && targetPr >= 2 * myPr;
+    }
+
     function injectStyle() {
         if (document.getElementById('nainwak-gifles-style')) return;
         var style = document.createElement('style');
@@ -194,7 +238,7 @@
         return blocks;
     }
 
-    function annotate(nains, prMap) {
+    function annotate(nains, prMap, myPr) {
         document.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
         var oldPanel = document.getElementById(PANEL_ID);
         if (oldPanel) oldPanel.remove();
@@ -214,40 +258,45 @@
             var nain = byName[normalizeName(m[1].trim())];
             if (!nain) return;
             var pr = prMap[normalizeName(nain.nom)];
+            var giflable = isGiflable(myPr, pr);
             var span = document.createElement('span');
             span.className = INFO_CLASS;
             var prText = (typeof pr === 'number') ? 'PR : ' + pr : 'PR : ?';
             if (typeof pr === 'number' && pr >= 50) span.classList.add('pr-high');
-            span.textContent = (nain.giflable ? ' 👋 giflable — ' : ' — ') + prText;
+            span.textContent = (giflable ? ' 👋 giflable — ' : ' — ') + prText;
             block.appendChild(span);
-            if (nain.giflable) {
+            if (giflable) {
                 block.classList.add('giflable');
-                giflables.push({ nom: nain.nom, pr: typeof pr === 'number' ? pr : -1 });
+                giflables.push({ nom: nain.nom, pr: pr });
             }
         });
 
-        if (blocks.length && giflables.length) insertPanel(giflables, blocks[0]);
+        if (blocks.length) insertPanel(giflables, blocks[0], myPr);
     }
 
-    function insertPanel(giflables, beforeBlock) {
+    function insertPanel(giflables, beforeBlock, myPr) {
         giflables.sort(function (a, b) { return b.pr - a.pr; });
         var panel = document.createElement('div');
         panel.id = PANEL_ID;
 
         var title = document.createElement('span');
-        title.textContent = '👋 Nains giflables dans cette détection (' + giflables.length + ') : ';
+        title.textContent = '👋 Nains giflables pour toi' +
+            (typeof myPr === 'number' ? ' (tes PR : ' + myPr + ', il faut PR cible ≥ ' + (myPr + 5) + ' et ≥ ' + (2 * myPr) + ')' : '') +
+            ' — ' + giflables.length + ' dans cette détection : ';
         panel.appendChild(title);
 
-        panel.appendChild(document.createTextNode(giflables.map(function (g) {
-            return g.nom + (g.pr >= 0 ? ' (PR : ' + g.pr + ')' : '');
-        }).join(', ')));
+        panel.appendChild(document.createTextNode(giflables.length
+            ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ')
+            : 'aucun'));
 
         var refresh = document.createElement('span');
         refresh.className = 'pr-refresh';
         refresh.textContent = '[mettre à jour les PR]';
         refresh.addEventListener('click', function () {
             var nains = parseTabavat(document.documentElement.innerHTML);
-            loadPrMap(true).then(function (prMap) { annotate(nains, prMap); });
+            Promise.all([loadPrMap(true), loadMyPr(true)]).then(function (results) {
+                annotate(nains, results[0], results[1]);
+            });
         });
         panel.appendChild(refresh);
 
@@ -258,7 +307,9 @@
         var nains = parseTabavat(document.documentElement.innerHTML);
         if (!nains.length) return;
         injectStyle();
-        loadPrMap(false).then(function (prMap) { annotate(nains, prMap); });
+        Promise.all([loadPrMap(false), loadMyPr(false)]).then(function (results) {
+            annotate(nains, results[0], results[1]);
+        });
     }
 
     main();

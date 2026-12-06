@@ -5,7 +5,7 @@
 Userscript (Violentmonkey / Tampermonkey) qui améliore la page de détection de [Nainwak](https://www.nainwak.com) :
 
 - affiche à côté de chaque nain détecté ses **points de ridicule (PR)**, récupérés sur le [classement Ridicule](https://www.nainwak.com/scores/index.php?class=pr) (mis en cache 30 min, rafraîchissable via le lien « mettre à jour les PR ») ;
-- signale les nains que vous pouvez **gifler** (👋 + ligne surlignée) et affiche en haut de la détection la liste des nains giflables avec leur PR.
+- signale les nains que vous pouvez **gifler** selon la règle du jeu (PR du nain ≥ vos PR + 5 **et** ≥ 2 × vos PR, d'après le [wiki Biblionainwak](https://www.biblionainwak.com/wiki/gifle/)), même s'ils ne sont pas sur votre case : 👋 + ligne surlignée, et panneau récapitulatif en haut de la détection. Vos propres PR sont lus sur votre page perso (cache 5 min).
 
 ### Installation
 
