@@ -11,5 +11,7 @@ Userscript (Violentmonkey / Tampermonkey) qui améliore la page de détection de
 ### Installation
 
 1. Installer une extension de gestion d'userscripts : Violentmonkey (recommandé) ou Tampermonkey.
-2. Ouvrir le fichier `nainwak-detection-gifles-pr.user.js` : le navigateur propose alors de l'installer.
+2. Ouvrir le fichier `nainwak-detection-gifles-pr.user.js` (ou l'[URL raw sur GitHub](https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js)) : le navigateur propose alors de l'installer. En cas de mise à jour, réinstaller depuis l'URL raw (le script porte maintenant `@updateURL`, les mises à jour sont aussi détectées automatiquement).
 3. Ouvrir la page de détection de Nainwak : les informations apparaissent automatiquement.
+
+Le script s'active sur toutes les pages `nainwak.com` (y compris les mondes comme `/feu/nainwak-php`) et ne fait quelque chose que si la page contient une détection (`tabavat`).

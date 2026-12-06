@@ -1,14 +1,12 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.2.0
+// @version      1.3.0
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
-// @match        *://www.nainwak.com/jeu/detect.php*
-// @match        *://www.nainwak.com/jeu/deplac.php*
-// @match        *://www.nainwak.com/jeu/index.php*
-// @match        *://nainwak.com/jeu/detect.php*
-// @match        *://nainwak.com/jeu/deplac.php*
-// @match        *://nainwak.com/jeu/index.php*
+// @match        *://www.nainwak.com/*
+// @match        *://nainwak.com/*
+// @downloadURL  https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js
+// @updateURL    https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js
 // @grant        none
 // @run-at       document-idle
 // ==/UserScript==
@@ -168,8 +166,11 @@
         });
     }
 
-    function parseMyPr(html) {
+    function parsePersoPage(html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
+        var info = { pr: null, nom: null };
+        var input = doc.querySelector('input[name="nvNain"]');
+        if (input && input.getAttribute('value')) info.nom = input.getAttribute('value');
         var rows = doc.querySelectorAll('.bloc-perso tr');
         for (var i = 0; i < rows.length; i++) {
             var label = rows[i].querySelector('.bloc_droit');
@@ -178,31 +179,60 @@
             var value = rows[i].querySelector('td b');
             if (!value) continue;
             var m = /(\d+)/.exec(value.textContent || '');
-            if (m) return parseInt(m[1], 10);
+            if (m) info.pr = parseInt(m[1], 10);
         }
-        return null;
+        return info;
     }
 
-    function loadMyPr(forceRefresh) {
+    function persoUrlCandidates() {
+        var candidates = [];
+        var links = document.querySelectorAll('a[href]');
+        for (var i = 0; i < links.length; i++) {
+            var href = links[i].getAttribute('href') || '';
+            if (/perso/i.test(href)) {
+                candidates.push(new URL(href, location.href).href);
+            }
+        }
+        candidates.push(location.origin + '/jeu/perso.php');
+        var dir = location.pathname.replace(/[^/]*$/, '');
+        candidates.push(location.origin + dir + 'perso.php' + location.search);
+        return candidates.filter(function (v, i, a) { return a.indexOf(v) === i; });
+    }
+
+    function fetchMyInfo() {
+        var candidates = persoUrlCandidates();
+        var chain = Promise.resolve(null);
+        candidates.forEach(function (url) {
+            chain = chain.then(function (info) {
+                if (info && info.pr !== null) return info;
+                return fetch(url, { credentials: 'include' })
+                    .then(function (r) { return r.text(); })
+                    .then(function (html) {
+                        var parsed = parsePersoPage(html);
+                        return (parsed.pr !== null || parsed.nom) ? parsed : info;
+                    })
+                    .catch(function () { return info; });
+            });
+        });
+        return chain;
+    }
+
+    function loadMyInfo(forceRefresh) {
         var cached = null;
         try { cached = JSON.parse(localStorage.getItem(MY_PR_CACHE_KEY) || 'null'); } catch (e) { cached = null; }
         if (!forceRefresh && cached && typeof cached.pr === 'number' && Date.now() - cached.ts < MY_PR_CACHE_TTL) {
-            return Promise.resolve(cached.pr);
+            return Promise.resolve(cached);
         }
-        return fetch(location.origin + '/jeu/perso.php', { credentials: 'include' })
-            .then(function (r) { return r.text(); })
-            .then(function (html) {
-                var pr = parseMyPr(html);
-                if (pr !== null) {
-                    try {
-                        localStorage.setItem(MY_PR_CACHE_KEY, JSON.stringify({ ts: Date.now(), pr: pr }));
-                    } catch (e) { /* stockage indisponible */ }
-                }
-                return pr;
-            })
-            .catch(function () {
-                return cached && typeof cached.pr === 'number' ? cached.pr : null;
-            });
+        return fetchMyInfo().then(function (info) {
+            if (info && info.pr !== null) {
+                try {
+                    localStorage.setItem(MY_PR_CACHE_KEY, JSON.stringify({ ts: Date.now(), pr: info.pr, nom: info.nom }));
+                } catch (e) { /* stockage indisponible */ }
+            }
+            return info || (cached && typeof cached.pr === 'number' ? cached : { pr: null, nom: null });
+        }).catch(function () {
+            return cached && typeof cached.pr === 'number' ? cached : { pr: null, nom: null };
+        });
     }
 
     function loadSlaps() {
@@ -226,16 +256,15 @@
 
         var givenMatches = text.match(/tu as gifl[ée] [^!]+!/gi) || [];
         if (myKey) {
-            var re = new RegExp('([^!]+?) a gifl[ée] ([^!]+)!', 'gi');
+            var re = /([^!]+?) a gifl[ée] ([^!]+)!/gi;
             var m;
             while ((m = re.exec(text)) !== null) {
                 if (normalizeName(m[1]) === myKey) givenMatches.push(m[0]);
             }
         }
         if (givenMatches.length > slaps.givenSeen) {
-            var diff = givenMatches.length - slaps.givenSeen;
             var targets = givenMatches.slice(slaps.givenSeen);
-            targets.slice(0, diff).forEach(function (eventText) {
+            targets.forEach(function (eventText) {
                 var t = /tu as gifl[ée] (.+?) !/i.exec(eventText) || /a gifl[ée] (.+?) !/i.exec(eventText);
                 if (t) {
                     var key = normalizeName(t[1]);
@@ -256,9 +285,9 @@
     }
 
     function effectivePr(prMap, slaps, name) {
-        var base = prMap[normalizeName(name)];
-        if (typeof base !== 'number') return undefined;
         var key = normalizeName(name);
+        var base = prMap[key];
+        if (typeof base !== 'number') return undefined;
         return Math.max(0, base - (slaps.given[key] || 0));
     }
 
@@ -296,7 +325,7 @@
         return blocks;
     }
 
-    function annotate(nains, prMap, myPr, slaps, myName) {
+    function annotate(nains, prMap, myPr, slaps) {
         document.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
         var oldPanel = document.getElementById(PANEL_ID);
         if (oldPanel) oldPanel.remove();
@@ -354,8 +383,8 @@
         refresh.textContent = '[mettre à jour les PR]';
         refresh.addEventListener('click', function () {
             var nains = parseTabavat(document.documentElement.innerHTML);
-            Promise.all([loadPrMap(true), loadMyPr(true)]).then(function (results) {
-                annotate(nains, results[0], results[1], registerGifleEvents(), undefined);
+            Promise.all([loadPrMap(true), loadMyInfo(true)]).then(function (results) {
+                annotate(nains, results[0], results[1].pr, registerGifleEvents(results[1].nom));
             });
         });
         panel.appendChild(refresh);
@@ -367,8 +396,8 @@
         var nains = parseTabavat(document.documentElement.innerHTML);
         if (!nains.length) return;
         injectStyle();
-        Promise.all([loadPrMap(false), loadMyPr(false)]).then(function (results) {
-            annotate(nains, results[0], results[1], registerGifleEvents(), undefined);
+        Promise.all([loadPrMap(false), loadMyInfo(false)]).then(function (results) {
+            annotate(nains, results[0], results[1].pr, registerGifleEvents(results[1].nom));
         });
     }
 
