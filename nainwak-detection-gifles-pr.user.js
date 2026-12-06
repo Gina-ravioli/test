@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.4.0
+// @version      1.4.1
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -452,19 +452,26 @@
     }
 
     function main() {
-        var docs = collectDocs();
-        var found = findDetectionDoc(docs);
-        if (!found) return;
-        var doc = found.doc;
-        var nains = found.nains;
-        injectStyle(doc);
-        var myName = findMyName(docs);
-        Promise.all([loadPrMap(false), loadMyInfo(false)]).then(function (results) {
-            var prMap = results[0];
-            var myPr = (myName && typeof prMap[normalizeName(myName)] === 'number') ? prMap[normalizeName(myName)] : results[1].pr;
-            var slaps = registerGifleEvents(docs, myName);
-            annotate(doc, nains, prMap, myPr, slaps);
-        });
+        var attempts = 0;
+        function tryRun() {
+            var docs = collectDocs();
+            var found = findDetectionDoc(docs);
+            if (!found) {
+                if (++attempts < 20) setTimeout(tryRun, 500);
+                return;
+            }
+            var doc = found.doc;
+            var nains = found.nains;
+            injectStyle(doc);
+            var myName = findMyName(docs);
+            Promise.all([loadPrMap(false), loadMyInfo(false)]).then(function (results) {
+                var prMap = results[0];
+                var myPr = (myName && typeof prMap[normalizeName(myName)] === 'number') ? prMap[normalizeName(myName)] : results[1].pr;
+                var slaps = registerGifleEvents(docs, myName);
+                annotate(doc, nains, prMap, myPr, slaps);
+            });
+        }
+        tryRun();
     }
 
     main();
