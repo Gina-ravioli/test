@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.5.0
+// @version      1.5.1
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -316,7 +316,7 @@
     }
 
     function findNainBlocks(doc) {
-        var pattern = /\(Niveau\s*:\s*\d+/;
+        var pattern = /Longueur\s*:\s*[\d.,]+|\(Niveau\s*:\s*\d+/i;
         var all = doc.querySelectorAll('*');
         var blocks = [];
         for (var i = 0; i < all.length; i++) {
@@ -332,9 +332,15 @@
     }
 
     function extractNainName(text) {
-        var m = /(?:\[[^\]]*\]\s*)+([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(text) ||
-                /([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(text);
-        return m ? m[1].trim() : null;
+        var t = text.replace(/ /g, ' ');
+        var m = /(?:\[[^\]]*\]\s*)+([^\[\(]+?)\s*-\s*Longueur\s*:/i.exec(t) ||
+                /([^\[\(]+?)\s*-\s*Longueur\s*:/i.exec(t) ||
+                /(?:\[[^\]]*\]\s*)+([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(t) ||
+                /([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(t);
+        if (!m) return null;
+        var name = m[1].trim();
+        if (name.indexOf(']') !== -1) name = name.slice(name.lastIndexOf(']') + 1).trim();
+        return name || null;
     }
 
     function annotate(doc, blocks, prMap, myPr, slaps, myName) {
