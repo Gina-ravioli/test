@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.4.1
+// @version      1.4.2
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -341,6 +341,15 @@
         return Math.max(0, base - (slaps.given[key] || 0));
     }
 
+    function resolveMyPr(prMap, myName, persoInfo) {
+        if (myName) {
+            var key = normalizeName(myName);
+            if (typeof prMap[key] === 'number') return prMap[key];
+            return 0;
+        }
+        return (persoInfo && typeof persoInfo.pr === 'number') ? persoInfo.pr : null;
+    }
+
     function isGiflable(myPr, targetPr) {
         if (typeof myPr !== 'number' || typeof targetPr !== 'number') return false;
         return targetPr >= myPr + 5 && targetPr >= 2 * myPr;
@@ -442,7 +451,7 @@
             Promise.all([loadPrMap(true), loadMyInfo(true)]).then(function (results) {
                 var prMap = results[0];
                 var myName = findMyName(collectDocs());
-                var myPr = (myName && typeof prMap[normalizeName(myName)] === 'number') ? prMap[normalizeName(myName)] : results[1].pr;
+                var myPr = resolveMyPr(prMap, myName, results[1]);
                 annotate(found.doc, found.nains, prMap, myPr, registerGifleEvents(collectDocs(), myName));
             });
         });
@@ -466,7 +475,7 @@
             var myName = findMyName(docs);
             Promise.all([loadPrMap(false), loadMyInfo(false)]).then(function (results) {
                 var prMap = results[0];
-                var myPr = (myName && typeof prMap[normalizeName(myName)] === 'number') ? prMap[normalizeName(myName)] : results[1].pr;
+                var myPr = resolveMyPr(prMap, myName, results[1]);
                 var slaps = registerGifleEvents(docs, myName);
                 annotate(doc, nains, prMap, myPr, slaps);
             });
