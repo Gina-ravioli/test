@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.3.0
+// @version      1.4.0
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -166,6 +166,48 @@
         });
     }
 
+    function collectDocs() {
+        var docs = [document];
+        (function walk(w) {
+            for (var i = 0; i < w.frames.length; i++) {
+                try {
+                    var f = w.frames[i];
+                    if (f.document) {
+                        docs.push(f.document);
+                        walk(f);
+                    }
+                } catch (e) { /* frame cross-origin */ }
+            }
+        })(window);
+        return docs;
+    }
+
+    function findDetectionDoc(docs) {
+        for (var i = 0; i < docs.length; i++) {
+            try {
+                var nains = parseTabavat(docs[i].documentElement.innerHTML);
+                if (nains.length) return { doc: docs[i], nains: nains };
+            } catch (e) { /* ignore */ }
+        }
+        return null;
+    }
+
+    function findMyName(docs) {
+        for (var i = 0; i < docs.length; i++) {
+            try {
+                var doc = docs[i];
+                var input = doc.querySelector('input[name="nvNain"]');
+                if (input && input.getAttribute('value')) return input.getAttribute('value');
+                var href = doc.location ? doc.location.href : '';
+                if (/menu/i.test(href) && doc.body) {
+                    var m = /bonjour[,:]?\s*([^\n!<]+)/i.exec(doc.body.textContent || '');
+                    if (m) return m[1].trim();
+                }
+            } catch (e) { /* ignore */ }
+        }
+        return null;
+    }
+
     function parsePersoPage(html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
         var info = { pr: null, nom: null };
@@ -240,7 +282,7 @@
             var s = JSON.parse(localStorage.getItem(SLAPS_CACHE_KEY) || 'null');
             if (s && typeof s === 'object') return s;
         } catch (e) { /* stockage indisponible */ }
-        return { given: {}, givenSeen: 0, received: 0, receivedSeen: 0 };
+        return { given: {}, givenTuSeen: 0, givenMoiSeen: 0, received: 0, receivedSeen: 0 };
     }
 
     function saveSlaps(slaps) {
@@ -249,34 +291,42 @@
         } catch (e) { /* stockage indisponible */ }
     }
 
-    function registerGifleEvents(myName) {
+    function countNewTargets(slaps, seenKey, matches, extractTarget) {
+        var seen = slaps[seenKey] || 0;
+        if (matches.length > seen) {
+            matches.slice(seen).forEach(function (eventText) {
+                var key = normalizeName(extractTarget(eventText));
+                if (key) slaps.given[key] = (slaps.given[key] || 0) + 1;
+            });
+            slaps[seenKey] = matches.length;
+        }
+    }
+
+    function registerGifleEvents(docs, myName) {
         var slaps = loadSlaps();
-        var text = (document.body ? document.body.textContent : '').replace(/ /g, ' ');
+        var text = docs.map(function (d) {
+            return d.body ? d.body.textContent : '';
+        }).join(' ').replace(/ /g, ' ');
         var myKey = myName ? normalizeName(myName) : null;
 
-        var givenMatches = text.match(/tu as gifl[ée] [^!]+!/gi) || [];
+        var tuMatches = text.match(/tu as gifl[ée] [^!]+!/gi) || [];
+        countNewTargets(slaps, 'givenTuSeen', tuMatches, function (t) {
+            return /tu as gifl[ée] (.+?) !/i.exec(t)[1];
+        });
+
         if (myKey) {
-            var re = /([^!]+?) a gifl[ée] ([^!]+)!/gi;
+            var re = /([^!]+?) a gifl[ée] ([^!]+?) !/gi;
+            var moiMatches = [];
             var m;
             while ((m = re.exec(text)) !== null) {
-                if (normalizeName(m[1]) === myKey) givenMatches.push(m[0]);
+                if (normalizeName(m[1]) === myKey && normalizeName(m[2])) moiMatches.push(m[2]);
             }
-        }
-        if (givenMatches.length > slaps.givenSeen) {
-            var targets = givenMatches.slice(slaps.givenSeen);
-            targets.forEach(function (eventText) {
-                var t = /tu as gifl[ée] (.+?) !/i.exec(eventText) || /a gifl[ée] (.+?) !/i.exec(eventText);
-                if (t) {
-                    var key = normalizeName(t[1]);
-                    if (key) slaps.given[key] = (slaps.given[key] || 0) + 1;
-                }
-            });
-            slaps.givenSeen = givenMatches.length;
+            countNewTargets(slaps, 'givenMoiSeen', moiMatches, function (t) { return t; });
         }
 
         var receivedMatches = text.match(/[^!]+ t'a gifl[ée] !/gi) || [];
-        if (receivedMatches.length > slaps.receivedSeen) {
-            slaps.received += receivedMatches.length - slaps.receivedSeen;
+        if (receivedMatches.length > (slaps.receivedSeen || 0)) {
+            slaps.received += receivedMatches.length - (slaps.receivedSeen || 0);
             slaps.receivedSeen = receivedMatches.length;
         }
 
@@ -296,9 +346,9 @@
         return targetPr >= myPr + 5 && targetPr >= 2 * myPr;
     }
 
-    function injectStyle() {
-        if (document.getElementById('nainwak-gifles-style')) return;
-        var style = document.createElement('style');
+    function injectStyle(doc) {
+        if (doc.getElementById('nainwak-gifles-style')) return;
+        var style = doc.createElement('style');
         style.id = 'nainwak-gifles-style';
         style.textContent =
             '#' + PANEL_ID + '{margin:8px 0;padding:6px 10px;border:2px solid #7a4a00;background:#fff3d6;border-radius:6px;font-weight:bold;}' +
@@ -306,12 +356,12 @@
             '.' + INFO_CLASS + '{color:#7a4a00;font-weight:bold;white-space:nowrap;}' +
             '.' + INFO_CLASS + '.pr-high{color:#c00;}' +
             '.giflable{background:#e6ffe6 !important;}';
-        document.head.appendChild(style);
+        doc.head.appendChild(style);
     }
 
-    function findNainBlocks() {
+    function findNainBlocks(doc) {
         var pattern = /\(Niveau\s*:\s*\d+/;
-        var all = document.querySelectorAll('*');
+        var all = doc.querySelectorAll('*');
         var blocks = [];
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
@@ -325,30 +375,35 @@
         return blocks;
     }
 
-    function annotate(nains, prMap, myPr, slaps) {
-        document.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
-        var oldPanel = document.getElementById(PANEL_ID);
+    function extractNainName(text) {
+        var m = /(?:\[[^\]]*\]\s*)+([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(text) ||
+                /([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(text);
+        return m ? m[1].trim() : null;
+    }
+
+    function annotate(doc, nains, prMap, myPr, slaps) {
+        doc.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
+        var oldPanel = doc.getElementById(PANEL_ID);
         if (oldPanel) oldPanel.remove();
-        document.querySelectorAll('.giflable').forEach(function (el) { el.classList.remove('giflable'); });
+        doc.querySelectorAll('.giflable').forEach(function (el) { el.classList.remove('giflable'); });
 
         var adjustedMyPr = (typeof myPr === 'number') ? Math.max(0, myPr - slaps.received) : myPr;
 
         var byName = {};
         nains.forEach(function (n) { byName[normalizeName(n.nom)] = n; });
 
-        var blocks = findNainBlocks();
+        var blocks = findNainBlocks(doc);
         var giflables = [];
 
         blocks.forEach(function (block) {
             var text = (block.textContent || '').replace(/ /g, ' ');
-            var m = /\[[^\]]*\]\s*([^\(]+)\(Niveau\s*:\s*\d+/.exec(text) ||
-                    /([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(text);
-            if (!m) return;
-            var nain = byName[normalizeName(m[1].trim())];
+            var nom = extractNainName(text);
+            if (!nom) return;
+            var nain = byName[normalizeName(nom)];
             if (!nain) return;
             var pr = effectivePr(prMap, slaps, nain.nom);
             var giflable = isGiflable(adjustedMyPr, pr);
-            var span = document.createElement('span');
+            var span = doc.createElement('span');
             span.className = INFO_CLASS;
             var prText = (typeof pr === 'number') ? 'PR : ' + pr : 'PR : ?';
             if (typeof pr === 'number' && pr >= 50) span.classList.add('pr-high');
@@ -360,31 +415,35 @@
             }
         });
 
-        if (blocks.length) insertPanel(giflables, blocks[0], adjustedMyPr);
+        if (blocks.length) insertPanel(doc, giflables, blocks[0], adjustedMyPr);
     }
 
-    function insertPanel(giflables, beforeBlock, myPr) {
+    function insertPanel(doc, giflables, beforeBlock, myPr) {
         giflables.sort(function (a, b) { return b.pr - a.pr; });
-        var panel = document.createElement('div');
+        var panel = doc.createElement('div');
         panel.id = PANEL_ID;
 
-        var title = document.createElement('span');
+        var title = doc.createElement('span');
         title.textContent = '👋 Nains giflables pour toi' +
             (typeof myPr === 'number' ? ' (tes PR : ' + myPr + ', il faut PR cible ≥ ' + (myPr + 5) + ' et ≥ ' + (2 * myPr) + ')' : '') +
             ' — ' + giflables.length + ' dans cette détection : ';
         panel.appendChild(title);
 
-        panel.appendChild(document.createTextNode(giflables.length
+        panel.appendChild(doc.createTextNode(giflables.length
             ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ')
             : 'aucun'));
 
-        var refresh = document.createElement('span');
+        var refresh = doc.createElement('span');
         refresh.className = 'pr-refresh';
         refresh.textContent = '[mettre à jour les PR]';
         refresh.addEventListener('click', function () {
-            var nains = parseTabavat(document.documentElement.innerHTML);
+            var found = findDetectionDoc(collectDocs());
+            if (!found) return;
             Promise.all([loadPrMap(true), loadMyInfo(true)]).then(function (results) {
-                annotate(nains, results[0], results[1].pr, registerGifleEvents(results[1].nom));
+                var prMap = results[0];
+                var myName = findMyName(collectDocs());
+                var myPr = (myName && typeof prMap[normalizeName(myName)] === 'number') ? prMap[normalizeName(myName)] : results[1].pr;
+                annotate(found.doc, found.nains, prMap, myPr, registerGifleEvents(collectDocs(), myName));
             });
         });
         panel.appendChild(refresh);
@@ -393,11 +452,18 @@
     }
 
     function main() {
-        var nains = parseTabavat(document.documentElement.innerHTML);
-        if (!nains.length) return;
-        injectStyle();
+        var docs = collectDocs();
+        var found = findDetectionDoc(docs);
+        if (!found) return;
+        var doc = found.doc;
+        var nains = found.nains;
+        injectStyle(doc);
+        var myName = findMyName(docs);
         Promise.all([loadPrMap(false), loadMyInfo(false)]).then(function (results) {
-            annotate(nains, results[0], results[1].pr, registerGifleEvents(results[1].nom));
+            var prMap = results[0];
+            var myPr = (myName && typeof prMap[normalizeName(myName)] === 'number') ? prMap[normalizeName(myName)] : results[1].pr;
+            var slaps = registerGifleEvents(docs, myName);
+            annotate(doc, nains, prMap, myPr, slaps);
         });
     }
 

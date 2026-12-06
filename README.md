@@ -5,7 +5,7 @@
 Userscript (Violentmonkey / Tampermonkey) qui améliore la page de détection de [Nainwak](https://www.nainwak.com) :
 
 - affiche à côté de chaque nain détecté ses **points de ridicule (PR)**, récupérés sur le [classement Ridicule](https://www.nainwak.com/scores/index.php?class=pr) (mis en cache 30 min, rafraîchissable via le lien « mettre à jour les PR ») ;
-- signale les nains que vous pouvez **gifler** selon la règle du jeu (PR du nain ≥ vos PR + 5 **et** ≥ 2 × vos PR, d'après le [wiki Biblionainwak](https://www.biblionainwak.com/wiki/gifle/)), même s'ils ne sont pas sur votre case : 👋 + ligne surlignée, et panneau récapitulatif en haut de la détection. Vos propres PR sont lus sur votre page perso (cache 1 h, elles ne changent que si l'on vous gifle) ;
+- signale les nains que vous pouvez **gifler** selon la règle du jeu (PR du nain ≥ vos PR + 5 **et** ≥ 2 × vos PR, d'après le [wiki Biblionainwak](https://www.biblionainwak.com/wiki/gifle/)), même s'ils ne sont pas sur votre case : 👋 + ligne surlignée, et panneau récapitulatif en haut de la détection. Votre pseudo est lu dans le frame `menu.php` et vos propres PR sont retrouvées dans le classement (repli : page perso, cache 1 h) ;
 - **compteur de gifles** : chaque gifle que vous donnez (détectée dans les événements de la page) décrémente localement de 1 la PR affichée du nain giflé, sans recharger le classement ; idem pour les gifles reçues (vos PR affichées diminuent).
 
 ### Installation
@@ -14,4 +14,4 @@ Userscript (Violentmonkey / Tampermonkey) qui améliore la page de détection de
 2. Ouvrir le fichier `nainwak-detection-gifles-pr.user.js` (ou l'[URL raw sur GitHub](https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js)) : le navigateur propose alors de l'installer. En cas de mise à jour, réinstaller depuis l'URL raw (le script porte maintenant `@updateURL`, les mises à jour sont aussi détectées automatiquement).
 3. Ouvrir la page de détection de Nainwak : les informations apparaissent automatiquement.
 
-Le script s'active sur toutes les pages `nainwak.com` (y compris les mondes comme `/feu/nainwak-php`) et ne fait quelque chose que si la page contient une détection (`tabavat`).
+Le script s'active sur toutes les pages `nainwak.com` (y compris les mondes comme `/jeu/nainwak-php`) et ne fait quelque chose que si une frame contient une détection (`tabavat`) : il parcourt les frames same-origin pour trouver la détection, le menu (pseudo) et les événements (gifles).
