@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.5.1
+// @version      1.5.2
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -372,6 +372,7 @@
         });
 
         if (blocks.length) insertPanel(doc, giflables, blocks[0], adjustedMyPr, prMap, myName);
+        return giflables.length;
     }
 
     function insertPanel(doc, giflables, beforeBlock, myPr, prMap, myName) {
@@ -418,25 +419,36 @@
         });
         if (!best) return false;
         var doc = best.doc;
+        console.log('[nainwak-gifles] détection trouvée dans', doc.location ? doc.location.href : '?', '-', best.blocks.length, 'nains');
         injectStyle(doc);
         var myName = findMyName(docs);
         Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh)]).then(function (results) {
             var prMap = results[0];
             var myPr = resolveMyPr(prMap, myName, results[1]);
             var slaps = registerGifleEvents(docs, myName);
-            annotate(doc, best.blocks, prMap, myPr, slaps, myName);
+            var n = annotate(doc, best.blocks, prMap, myPr, slaps, myName);
+            console.log('[nainwak-gifles] annoté: pseudo=' + myName, 'myPr=' + myPr, 'classement=' + Object.keys(prMap).length, 'PR, giflables=' + n);
+        }).catch(function (e) {
+            console.error('[nainwak-gifles] erreur chargement PR, annotation sans PR:', e);
+            annotate(doc, best.blocks, {}, null, loadSlaps(), myName);
         });
         return true;
     }
 
     function main() {
+        console.log('[nainwak-gifles] script exécuté sur', location.href);
         var attempts = 0;
         (function poll() {
             if (!runOnce(false)) {
                 if (++attempts < 20) setTimeout(poll, 500);
+                else console.log('[nainwak-gifles] aucune ligne de détection trouvée dans', collectDocs().length, 'documents');
             }
         })();
     }
 
-    main();
+    try {
+        main();
+    } catch (e) {
+        console.error('[nainwak-gifles] erreur fatale:', e);
+    }
 })();
