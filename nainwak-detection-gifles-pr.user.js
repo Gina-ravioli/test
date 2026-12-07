@@ -1,13 +1,14 @@
 // ==UserScript==
-// @name         Nainwak - Détection : nains giflables & PR
+// @name         Nainwak - Détection : nains giflables, PR, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      1.6.7
-// @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
+// @version      1.7.0
+// @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
 // @downloadURL  https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js
 // @updateURL    https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js
-// @grant        none
+// @grant        GM.xmlHttpRequest
+// @connect      www.biblionainwak.com
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -18,10 +19,15 @@
     var PR_CACHE_TTL = 30 * 60 * 1000;
     var MY_PR_CACHE_KEY = 'nainwak-my-pr';
     var MY_PR_CACHE_TTL = 60 * 60 * 1000;
+    var MY_DET_CACHE_KEY = 'nainwak-my-detecteur';
+    var MY_DET_CACHE_TTL = 30 * 60 * 1000;
+    var BIBLIO_CACHE_KEY = 'nainwak-biblio-portees';
+    var BIBLIO_CACHE_TTL = 24 * 60 * 60 * 1000;
     var SLAPS_CACHE_KEY = 'nainwak-slap-counter';
     var MAX_SCORE_PAGES = 20;
     var PANEL_ID = 'nainwak-gifles-panel';
     var INFO_CLASS = 'nainwak-detect-info';
+    var BIBLIO_DETECTEURS_URL = 'https://www.biblionainwak.com/objets/detecteurs/portee/desc/';
 
     function decodeEntities(text) {
         var el = document.createElement('textarea');
@@ -84,6 +90,26 @@
             }
         }
         return nains;
+    }
+
+    function parseTabobjet(html) {
+        var objets = [];
+        var regex = /tabobjet\[\d+\]\s*=\s*\[([\s\S]*?)\];/g;
+        var match;
+        while ((match = regex.exec(html)) !== null) {
+            var fields = splitJsArray(match[1]);
+            if (fields.length >= 7) {
+                objets.push({
+                    id: fields[0],
+                    nom: fields[2],
+                    distance: fields[3],
+                    x: fields[4],
+                    y: fields[5],
+                    categorie: fields[6]
+                });
+            }
+        }
+        return objets;
     }
 
     function parseScorePage(html, map) {
@@ -161,6 +187,91 @@
         });
     }
 
+    function parseBiblioPortees(html) {
+        var map = {};
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        var rows = doc.querySelectorAll('tr');
+        for (var i = 0; i < rows.length; i++) {
+            var cells = rows[i].querySelectorAll('td, th');
+            if (cells.length < 2) continue;
+            var name = (cells[0].textContent || '').replace(/ /g, ' ').trim();
+            var portee = parseInt((cells[1].textContent || '').replace(/ /g, ' ').trim(), 10);
+            if (name && !isNaN(portee)) {
+                var key = normalizeName(name);
+                if (key) map[key] = portee;
+            }
+        }
+        return map;
+    }
+
+    function fetchBiblioPortees() {
+        return new Promise(function (resolve) {
+            if (typeof GM !== 'undefined' && GM.xmlHttpRequest) {
+                GM.xmlHttpRequest({
+                    method: 'GET',
+                    url: BIBLIO_DETECTEURS_URL,
+                    onload: function (r) { resolve(parseBiblioPortees(r.responseText)); },
+                    onerror: function () { resolve({}); },
+                    ontimeout: function () { resolve({}); }
+                });
+            } else {
+                resolve({});
+            }
+        });
+    }
+
+    function loadBiblioPortees(forceRefresh) {
+        var cached = null;
+        try { cached = JSON.parse(localStorage.getItem(BIBLIO_CACHE_KEY) || 'null'); } catch (e) { cached = null; }
+        if (!forceRefresh && cached && cached.data && Date.now() - cached.ts < BIBLIO_CACHE_TTL) {
+            return Promise.resolve(cached.data);
+        }
+        return fetchBiblioPortees().then(function (data) {
+            try {
+                localStorage.setItem(BIBLIO_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
+            } catch (e) { /* stockage indisponible */ }
+            return data;
+        }).catch(function () {
+            return cached && cached.data ? cached.data : {};
+        });
+    }
+
+    function parseInventaire(html) {
+        var det = null;
+        var regex = /mip\(([\s\S]*?)\);/g;
+        var match;
+        var keys = 'idtable,nomobjet,photoobjet,descriptionobjet,model,typeobjet,PAutiliser,portee'.split(',');
+        while ((match = regex.exec(html)) !== null) {
+            var f = splitJsArray(match[1]);
+            if (f.length < 6) continue;
+            if (!/detecteur/i.test(f[5])) continue;
+            var entry = { nom: f[1], model: f[4], portee: parseInt(f[7], 10) };
+            if (!det || (entry.model === 'bonnet' && det.model !== 'bonnet')) det = entry;
+        }
+        return det;
+    }
+
+    function loadMyDetecteur(forceRefresh) {
+        var cached = null;
+        try { cached = JSON.parse(localStorage.getItem(MY_DET_CACHE_KEY) || 'null'); } catch (e) { cached = null; }
+        if (!forceRefresh && cached && typeof cached.portee === 'number' && Date.now() - cached.ts < MY_DET_CACHE_TTL) {
+            return Promise.resolve(cached);
+        }
+        return fetch(location.origin + '/jeu/invent.php', { credentials: 'include' })
+            .then(function (r) { return r.text(); })
+            .then(function (html) {
+                var det = parseInventaire(html);
+                var out = det && !isNaN(det.portee) ? { nom: det.nom, portee: det.portee } : { nom: null, portee: 1 };
+                try {
+                    localStorage.setItem(MY_DET_CACHE_KEY, JSON.stringify({ ts: Date.now(), nom: out.nom, portee: out.portee }));
+                } catch (e) { /* stockage indisponible */ }
+                return out;
+            })
+            .catch(function () {
+                return cached && typeof cached.portee === 'number' ? cached : { nom: null, portee: 1 };
+            });
+    }
+
     function collectDocs() {
         var docs = [document];
         var roots = [window];
@@ -184,8 +295,9 @@
     function findDetectionDoc(docs) {
         for (var i = 0; i < docs.length; i++) {
             try {
-                var nains = parseTabavat(docs[i].documentElement.innerHTML);
-                if (nains.length) return { doc: docs[i], nains: nains };
+                var html = docs[i].documentElement.innerHTML;
+                var nains = parseTabavat(html);
+                if (nains.length) return { doc: docs[i], nains: nains, objets: parseTabobjet(html) };
             } catch (e) { /* ignore */ }
         }
         return null;
@@ -197,11 +309,6 @@
                 var doc = docs[i];
                 var input = doc.querySelector('input[name="nvNain"]');
                 if (input && input.getAttribute('value')) return input.getAttribute('value');
-                if (doc.body) {
-                    var text = doc.body.textContent || '';
-                    var m = /pseudo\s*:\s*([^\n|<]{1,50})/i.exec(text);
-                    if (m && normalizeName(m[1])) return m[1].trim();
-                }
                 var href = doc.location ? doc.location.href : '';
                 if (/menu/i.test(href)) {
                     var nameEl = doc.querySelector('.news-titre td:last-of-type') || doc.querySelector('.news-titre table td:last-child');
@@ -212,10 +319,10 @@
                             return links[j].textContent.trim();
                         }
                     }
-                    if (doc.body) {
-                        var m2 = /(?:bonjour|bienvenue)[,:]?\s*([^\n!<]+)/i.exec(doc.body.textContent || '');
-                        if (m2) return m2[1].trim();
-                    }
+                }
+                if (doc.body) {
+                    var m = /pseudo\s*:\s*([^\n|<]{1,50})/i.exec(doc.body.textContent || '');
+                    if (m && normalizeName(m[1])) return m[1].trim();
                 }
             } catch (e) { /* ignore */ }
         }
@@ -387,13 +494,25 @@
         var style = doc.createElement('style');
         style.id = 'nainwak-gifles-style';
         style.textContent =
-            '#' + PANEL_ID + '{display:block;margin:0;padding:0;border:none;background:transparent;font-weight:bold;}' +
+            '#' + PANEL_ID + '{display:block;margin:0 0 6px 0;padding:0;border:none;background:transparent;font-weight:bold;}' +
             '#' + PANEL_ID + ' .pr-inner{display:inline-block;max-width:100%;background:#fff3d6;padding:4px 8px;}' +
+            '#' + PANEL_ID + ' .pr-line{display:block;}' +
             '#' + PANEL_ID + ' .pr-refresh{cursor:pointer;font-weight:normal;text-decoration:underline;margin-left:8px;}' +
             '#' + PANEL_ID + ' .pr-debug{font-weight:normal;font-size:smaller;}' +
             '.' + INFO_CLASS + '{color:#7a4a00;font-weight:bold;white-space:nowrap;}' +
             '.' + INFO_CLASS + '.pr-high{color:#c00;}' +
             '.giflable{background:#e6ffe6 !important;}';
+        doc.head.appendChild(style);
+    }
+
+    function injectMapStyle(doc) {
+        if (doc.getElementById('nainwak-gifles-mapstyle')) return;
+        var style = doc.createElement('style');
+        style.id = 'nainwak-gifles-mapstyle';
+        style.textContent =
+            '@keyframes nwgblink{50%{opacity:.15;}}' +
+            '.nwg-blink-yellow{animation:nwgblink 1s infinite;background-color:rgba(255,235,59,.75) !important;}' +
+            '.nwg-blink-blue{animation:nwgblink 1s infinite;background-color:rgba(3,169,244,.75) !important;}';
         doc.head.appendChild(style);
     }
 
@@ -429,7 +548,36 @@
         return line;
     }
 
-    function annotate(doc, nains, prMap, myPr, slaps, myName) {
+    function markMap(docs, yellowPositions, bluePositions) {
+        var mapDoc = null;
+        for (var i = 0; i < docs.length; i++) {
+            try {
+                if (docs[i].location && /map\.php/i.test(docs[i].location.href)) { mapDoc = docs[i]; break; }
+            } catch (e) { /* ignore */ }
+        }
+        if (!mapDoc) return;
+        injectMapStyle(mapDoc);
+        var yellow = {};
+        yellowPositions.forEach(function (p) { yellow[p.x + ',' + p.y] = true; });
+        var blue = {};
+        bluePositions.forEach(function (p) { blue[p.x + ',' + p.y] = true; });
+
+        var els = mapDoc.querySelectorAll('[onclick],[onmouseover],[onmouseout]');
+        for (var k = 0; k < els.length; k++) {
+            var el = els[k];
+            var attrs = [el.getAttribute('onclick'), el.getAttribute('onmouseover'), el.getAttribute('onmouseout')];
+            for (var a = 0; a < attrs.length; a++) {
+                var attr = attrs[a] || '';
+                var m = /destx=(\d+)&desty=(\d+)/.exec(attr) || /gtc\((\d+),\s*(\d+)\)/.exec(attr);
+                if (!m) continue;
+                var key = m[1] + ',' + m[2];
+                if (yellow[key]) el.classList.add('nwg-blink-yellow');
+                if (blue[key]) el.classList.add('nwg-blink-blue');
+            }
+        }
+    }
+
+    function annotate(doc, nains, objets, prMap, myPr, slaps, myName, myDet, biblioPortees, docs) {
         doc.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
         var oldPanel = doc.getElementById(PANEL_ID);
         if (oldPanel) oldPanel.remove();
@@ -459,13 +607,33 @@
             }
         });
 
-        if (firstLine) {
-            insertPanel(doc, giflables, firstLine, adjustedMyPr, prMap, myName);
-        }
+        var myPortee = (myDet && typeof myDet.portee === 'number') ? myDet.portee : 1;
+        var meilleurs = [];
+        var yellowPos = [];
+        objets.forEach(function (o) {
+            if (!/detecteur/i.test(o.categorie)) return;
+            var p = biblioPortees[normalizeName(o.nom)];
+            if (typeof p === 'number' && p > myPortee) {
+                meilleurs.push({ nom: o.nom, portee: p, x: o.x, y: o.y });
+                yellowPos.push({ x: o.x, y: o.y });
+            }
+        });
+        var maincos = [];
+        var bluePos = [];
+        objets.forEach(function (o) {
+            if (/main\s*collante|mainco/i.test(o.nom)) {
+                maincos.push({ nom: o.nom, x: o.x, y: o.y });
+                bluePos.push({ x: o.x, y: o.y });
+            }
+        });
+
+        markMap(docs, yellowPos, bluePos);
+
+        insertPanel(doc, giflables, adjustedMyPr, prMap, myName, myDet, meilleurs, maincos);
         return giflables.length;
     }
 
-    function insertPanel(doc, giflables, beforeBlock, myPr, prMap, myName) {
+    function insertPanel(doc, giflables, myPr, prMap, myName, myDet, meilleurs, maincos) {
         giflables.sort(function (a, b) { return b.pr - a.pr; });
         var panel = doc.createElement('div');
         panel.id = PANEL_ID;
@@ -473,15 +641,30 @@
         inner.className = 'pr-inner';
         panel.appendChild(inner);
 
-        var title = doc.createElement('span');
-        title.textContent = '👋 Nains giflables pour toi' +
-            (typeof myPr === 'number' ? ' (tes PR : ' + myPr + ', il faut PR cible ≥ ' + (myPr + 5) + ' et ≥ ' + (2 * myPr) + ')' : ' (tes PR : inconnues)') +
-            ' — ' + giflables.length + ' dans cette détection : ';
-        inner.appendChild(title);
+        function addLine(text) {
+            var line = doc.createElement('span');
+            line.className = 'pr-line';
+            line.textContent = text;
+            inner.appendChild(line);
+        }
 
-        inner.appendChild(doc.createTextNode(giflables.length
-            ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ')
-            : 'aucun'));
+        addLine('👋 Nains giflables pour toi' +
+            (typeof myPr === 'number' ? ' (tes PR : ' + myPr + ', il faut PR cible ≥ ' + (myPr + 5) + ' et ≥ ' + (2 * myPr) + ')' : ' (tes PR : inconnues)') +
+            ' — ' + giflables.length + ' dans cette détection : ' +
+            (giflables.length ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ') : 'aucun'));
+
+        if (meilleurs.length) {
+            var myPortee = (myDet && typeof myDet.portee === 'number') ? myDet.portee : 1;
+            addLine('🔭 Détecteurs meilleurs que le tien (portée ' + myPortee + ') : ' +
+                meilleurs.map(function (d) { return d.nom + ' (portée ' + d.portee + ', pos ' + d.x + ',' + d.y + ')'; }).join(' ; ') +
+                ' — clignotent en jaune sur la map');
+        }
+
+        if (maincos.length) {
+            addLine('🖐 Main collantes en vue : ' +
+                maincos.map(function (m) { return 'pos ' + m.x + ',' + m.y; }).join(' ; ') +
+                ' — clignotent en bleu sur la map');
+        }
 
         var debug = doc.createElement('span');
         debug.className = 'pr-debug';
@@ -494,12 +677,9 @@
         refresh.addEventListener('click', function () { runOnce(true); });
         inner.appendChild(refresh);
 
-        if (beforeBlock && beforeBlock.parentNode) beforeBlock.parentNode.insertBefore(panel, beforeBlock);
-        else {
-            var pd = doc.getElementById('pagedetect');
-            if (pd) pd.insertBefore(panel, pd.firstChild);
-            else doc.body.appendChild(panel);
-        }
+        var pd = doc.getElementById('pagedetect');
+        if (pd) pd.insertBefore(panel, pd.firstChild);
+        else doc.body.insertBefore(panel, doc.body.firstChild);
     }
 
     function runOnce(forceRefresh) {
@@ -510,18 +690,19 @@
         if (doc.__nainwakGiflesRunning && !forceRefresh) return true;
         doc.__nainwakGiflesRunning = true;
         var nains = found.nains;
-        console.log('[nainwak-gifles] tabavat trouvé dans', doc.location ? doc.location.href : '?', '-', nains.length, 'nains');
+        var objets = found.objets;
+        console.log('[nainwak-gifles] tabavat trouvé dans', doc.location ? doc.location.href : '?', '-', nains.length, 'nains,', objets.length, 'objets');
         injectStyle(doc);
         var myName = findMyName(docs);
-        Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh)]).then(function (results) {
+        Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh), loadMyDetecteur(forceRefresh), loadBiblioPortees(forceRefresh)]).then(function (results) {
             var prMap = results[0];
             var myPr = resolveMyPr(prMap, myName, results[1]);
             var slaps = registerGifleEvents(docs, myName);
-            var n = annotate(doc, nains, prMap, myPr, slaps, myName);
+            var n = annotate(doc, nains, objets, prMap, myPr, slaps, myName, results[2], results[3], docs);
             console.log('[nainwak-gifles] annoté: pseudo=' + myName, 'myPr=' + myPr, 'classement=' + Object.keys(prMap).length, 'PR, giflables=' + n);
         }).catch(function (e) {
-            console.error('[nainwak-gifles] erreur chargement PR, annotation sans PR:', e);
-            annotate(doc, nains, {}, null, loadSlaps(), myName);
+            console.error('[nainwak-gifles] erreur chargement, annotation sans PR:', e);
+            annotate(doc, nains, objets, {}, null, loadSlaps(), myName, { nom: null, portee: 1 }, {}, docs);
         });
         return true;
     }

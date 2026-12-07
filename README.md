@@ -2,7 +2,10 @@
 
 ## nainwak-detection-gifles-pr.user.js
 
-Userscript (Violentmonkey / Tampermonkey) qui améliore la page de détection de [Nainwak](https://www.nainwak.com) :
+Userscript (Violentmonkey / Tampermonkey) qui améliore la page de détection de [Nainwak](https://www.nainwak.com). En plus des PR et des nains giflables, il signale :
+
+- les **détecteurs** de la détection **meilleurs que le vôtre** (portées issues de la [Biblionainwak](https://www.biblionainwak.com/objets/detecteurs/portee/desc/), votre détecteur lu dans l'inventaire), avec leur portée et position, **clignotant en jaune sur la map** ;
+- les **main collantes** en vue, avec leurs positions, **clignotant en bleu sur la map**.
 
 - affiche à côté de chaque nain détecté ses **points de ridicule (PR)**, récupérés sur le [classement Ridicule](https://www.nainwak.com/scores/index.php?class=pr) (mis en cache 30 min, rafraîchissable via le lien « mettre à jour les PR ») ;
 - signale les nains que vous pouvez **gifler** selon la règle du jeu (PR du nain ≥ vos PR + 5 **et** ≥ 2 × vos PR, d'après le [wiki Biblionainwak](https://www.biblionainwak.com/wiki/gifle/)), même s'ils ne sont pas sur votre case : 👋 + ligne surlignée, et panneau récapitulatif en haut de la détection. Votre pseudo est lu dans le frame `menu.php` et vos propres PR sont retrouvées dans le classement (repli : page perso, cache 1 h) ;
