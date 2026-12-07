@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.5
+// @version      2.0.6
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -15,7 +15,7 @@
 (function () {
     'use strict';
 
-    var PR_CACHE_KEY = 'nainwak-pr-ridicule';
+    var PR_CACHE_KEY = 'nainwak-pr-ridicule-v2';
     var PR_CACHE_TTL = 30 * 60 * 1000;
     var MY_PR_CACHE_KEY = 'nainwak-my-pr';
     var MY_PR_CACHE_TTL = 60 * 60 * 1000;
@@ -112,6 +112,25 @@
         return objets;
     }
 
+    function decodeResponse(r) {
+        return r.arrayBuffer().then(function (buf) {
+            var charset = null;
+            var ct = r.headers.get('content-type') || '';
+            var m = /charset=([\w-]+)/i.exec(ct);
+            if (m) charset = m[1];
+            if (!charset) {
+                var sniff = new TextDecoder('iso-8859-1').decode(buf);
+                var mm = /charset=["']?([\w-]+)/i.exec(sniff);
+                charset = mm ? mm[1] : 'utf-8';
+            }
+            try {
+                return new TextDecoder(charset).decode(buf);
+            } catch (e) {
+                return new TextDecoder('utf-8').decode(buf);
+            }
+        });
+    }
+
     function parseScorePage(html, map) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
         var lineRegex = /^\d+\.\s+.+\(\d+\s+points?\)$/;
@@ -160,7 +179,7 @@
             visited[url] = true;
             pages++;
             return fetch(url, { credentials: 'include' })
-                .then(function (r) { return r.text(); })
+                .then(decodeResponse)
                 .then(function (html) {
                     parseScorePage(html, map);
                     url = findNextPageUrl(html, url);
@@ -284,7 +303,7 @@
             chain = chain.then(function (det) {
                 if (det) return det;
                 return fetch(url, { credentials: 'include' })
-                    .then(function (r) { return r.text(); })
+                    .then(decodeResponse)
                     .then(function (html) { return parseInventaire(html); })
                     .catch(function () { return null; });
             });
@@ -409,7 +428,7 @@
             chain = chain.then(function (info) {
                 if (info && info.pr !== null) return info;
                 return fetch(url, { credentials: 'include' })
-                    .then(function (r) { return r.text(); })
+                    .then(decodeResponse)
                     .then(function (html) {
                         var parsed = parsePersoPage(html);
                         return (parsed.pr !== null || parsed.nom) ? parsed : info;
