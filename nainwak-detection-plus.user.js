@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.0
+// @version      2.0.1
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -244,11 +244,35 @@
         while ((match = regex.exec(html)) !== null) {
             var f = splitJsArray(match[1]);
             if (f.length < 6) continue;
-            if (!/detecteur/i.test(f[5])) continue;
+            if (!/d[ée]tecteur/i.test(f[5])) continue;
             var entry = { nom: f[1], model: f[4], portee: parseInt(f[7], 10) };
             if (!det || (entry.model === 'bonnet' && det.model !== 'bonnet')) det = entry;
         }
         return det;
+    }
+
+    function inventUrlCandidates() {
+        var dir = location.pathname.replace(/[^/]*$/, '');
+        var candidates = [
+            location.origin + '/jeu/invent.php' + location.search,
+            location.origin + dir + 'invent.php' + location.search,
+            location.origin + '/jeu/invent.php'
+        ];
+        return candidates.filter(function (v, i, a) { return a.indexOf(v) === i; });
+    }
+
+    function fetchMyDetecteur() {
+        var chain = Promise.resolve(null);
+        inventUrlCandidates().forEach(function (url) {
+            chain = chain.then(function (det) {
+                if (det) return det;
+                return fetch(url, { credentials: 'include' })
+                    .then(function (r) { return r.text(); })
+                    .then(function (html) { return parseInventaire(html); })
+                    .catch(function () { return null; });
+            });
+        });
+        return chain;
     }
 
     function loadMyDetecteur(forceRefresh) {
@@ -257,19 +281,19 @@
         if (!forceRefresh && cached && typeof cached.portee === 'number' && Date.now() - cached.ts < MY_DET_CACHE_TTL) {
             return Promise.resolve(cached);
         }
-        return fetch(location.origin + '/jeu/invent.php' + location.search, { credentials: 'include' })
-            .then(function (r) { return r.text(); })
-            .then(function (html) {
-                var det = parseInventaire(html);
-                var out = det && !isNaN(det.portee) ? { nom: det.nom, portee: det.portee } : { nom: null, portee: 1 };
+        return fetchMyDetecteur().then(function (det) {
+            var out = det ? { nom: det.nom, portee: isNaN(det.portee) ? null : det.portee } : { nom: null, portee: null };
+            if (typeof out.portee === 'number') {
                 try {
                     localStorage.setItem(MY_DET_CACHE_KEY, JSON.stringify({ ts: Date.now(), nom: out.nom, portee: out.portee }));
                 } catch (e) { /* stockage indisponible */ }
-                return out;
-            })
-            .catch(function () {
-                return cached && typeof cached.portee === 'number' ? cached : { nom: null, portee: 1 };
-            });
+            }
+            console.log('[nainwak-gifles] mon détecteur:', JSON.stringify(out));
+            return out;
+        }).catch(function () {
+            console.log('[nainwak-gifles] mon détecteur: introuvable, repli');
+            return cached && typeof cached.portee === 'number' ? cached : { nom: null, portee: null };
+        });
     }
 
     function collectDocs() {
@@ -698,8 +722,15 @@
         Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh), loadMyDetecteur(forceRefresh), loadBiblioPortees(forceRefresh)]).then(function (results) {
             var prMap = results[0];
             var myPr = resolveMyPr(prMap, myName, results[1]);
+            var myDet = results[2] || { nom: null, portee: null };
+            var biblioPortees = results[3] || {};
+            if (myDet && myDet.portee === null && myDet.nom) {
+                var bp = biblioPortees[normalizeName(myDet.nom)];
+                if (typeof bp === 'number') myDet.portee = bp;
+            }
+            if (myDet && myDet.portee === null) myDet.portee = 1;
             var slaps = registerGifleEvents(docs, myName);
-            var n = annotate(doc, nains, objets, prMap, myPr, slaps, myName, results[2], results[3], docs);
+            var n = annotate(doc, nains, objets, prMap, myPr, slaps, myName, myDet, biblioPortees, docs);
             console.log('[nainwak-gifles] annoté: pseudo=' + myName, 'myPr=' + myPr, 'classement=' + Object.keys(prMap).length, 'PR, giflables=' + n);
         }).catch(function (e) {
             console.error('[nainwak-gifles] erreur chargement, annotation sans PR:', e);
