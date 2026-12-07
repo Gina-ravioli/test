@@ -763,6 +763,7 @@
             }
             var slaps = registerGifleEvents(docs, myName);
             annotate(doc, nains, objets, prMap, myPr, slaps, myName, myDet, biblioPortees, docs);
+            lastCtx = { doc: doc, nains: nains, objets: objets, prMap: prMap, myPr: myPr, slaps: slaps, myName: myName, myDet: myDet, biblioPortees: biblioPortees, docs: docs };
         }).catch(function (e) {
             console.error('[nainwak-gifles] erreur chargement, annotation sans PR:', e);
             annotate(doc, nains, objets, {}, null, loadSlaps(), myName, { nom: null, portee: 1 }, {}, docs);
