@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.1
+// @version      2.0.2
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -85,8 +85,8 @@
         var match;
         while ((match = regex.exec(html)) !== null) {
             var fields = splitJsArray(match[1]);
-            if (fields.length >= 3) {
-                nains.push({ id: fields[0], photo: fields[1], nom: fields[2] });
+            if (fields.length >= 8) {
+                nains.push({ id: fields[0], photo: fields[1], nom: fields[2], distance: parseInt(fields[7], 10) || 0 });
             }
         }
         return nains;
@@ -238,16 +238,18 @@
 
     function parseInventaire(html) {
         var det = null;
+        var mipCount = 0;
         var regex = /mip\(([\s\S]*?)\);/g;
         var match;
-        var keys = 'idtable,nomobjet,photoobjet,descriptionobjet,model,typeobjet,PAutiliser,portee'.split(',');
         while ((match = regex.exec(html)) !== null) {
+            mipCount++;
             var f = splitJsArray(match[1]);
             if (f.length < 6) continue;
             if (!/d[ée]tecteur/i.test(f[5])) continue;
             var entry = { nom: f[1], model: f[4], portee: parseInt(f[7], 10) };
             if (!det || (entry.model === 'bonnet' && det.model !== 'bonnet')) det = entry;
         }
+        console.log('[nainwak-gifles] inventaire: ' + mipCount + ' mip(), détecteur:', JSON.stringify(det));
         return det;
     }
 
@@ -728,7 +730,13 @@
                 var bp = biblioPortees[normalizeName(myDet.nom)];
                 if (typeof bp === 'number') myDet.portee = bp;
             }
-            if (myDet && myDet.portee === null) myDet.portee = 1;
+            if (myDet && myDet.portee === null) {
+                var maxDist = 1;
+                nains.forEach(function (n) { if (n.distance > maxDist) maxDist = n.distance; });
+                objets.forEach(function (o) { var d = parseInt(o.distance, 10) || 0; if (d > maxDist) maxDist = d; });
+                myDet.portee = maxDist;
+                console.log('[nainwak-gifles] portée estimée depuis la détection:', maxDist);
+            }
             var slaps = registerGifleEvents(docs, myName);
             var n = annotate(doc, nains, objets, prMap, myPr, slaps, myName, myDet, biblioPortees, docs);
             console.log('[nainwak-gifles] annoté: pseudo=' + myName, 'myPr=' + myPr, 'classement=' + Object.keys(prMap).length, 'PR, giflables=' + n);
