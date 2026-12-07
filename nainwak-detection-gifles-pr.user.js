@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.6.3
+// @version      1.6.4
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -163,17 +163,21 @@
 
     function collectDocs() {
         var docs = [document];
-        (function walk(w) {
-            for (var i = 0; i < w.frames.length; i++) {
-                try {
-                    var f = w.frames[i];
-                    if (f.document) {
-                        docs.push(f.document);
-                        walk(f);
-                    }
-                } catch (e) { /* frame cross-origin */ }
-            }
-        })(window);
+        var roots = [window];
+        try { if (window.top && window.top !== window) roots.push(window.top); } catch (e) { /* ignore */ }
+        roots.forEach(function (root) {
+            (function walk(w) {
+                for (var i = 0; i < w.frames.length; i++) {
+                    try {
+                        var f = w.frames[i];
+                        if (f.document && docs.indexOf(f.document) === -1) {
+                            docs.push(f.document);
+                            walk(f);
+                        }
+                    } catch (e) { /* frame cross-origin */ }
+                }
+            })(root);
+        });
         return docs;
     }
 
@@ -383,7 +387,7 @@
         var style = doc.createElement('style');
         style.id = 'nainwak-gifles-style';
         style.textContent =
-            '#' + PANEL_ID + '{margin:0;padding:4px 8px;border:none;background:#fff3d6;font-weight:bold;}' +
+            '#' + PANEL_ID + '{display:inline-block;max-width:100%;margin:0;padding:4px 8px;border:none;background:#fff3d6;font-weight:bold;}' +
             '#' + PANEL_ID + ' .pr-refresh{cursor:pointer;font-weight:normal;text-decoration:underline;margin-left:8px;}' +
             '#' + PANEL_ID + ' .pr-debug{font-weight:normal;font-size:smaller;}' +
             '.' + INFO_CLASS + '{color:#7a4a00;font-weight:bold;white-space:nowrap;}' +
