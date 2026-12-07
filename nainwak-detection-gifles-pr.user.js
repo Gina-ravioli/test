@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.6.2
+// @version      1.6.3
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -383,7 +383,7 @@
         var style = doc.createElement('style');
         style.id = 'nainwak-gifles-style';
         style.textContent =
-            '#' + PANEL_ID + '{margin:8px 0;padding:6px 10px;border:2px solid #7a4a00;background:#fff3d6;border-radius:6px;font-weight:bold;}' +
+            '#' + PANEL_ID + '{margin:0;padding:4px 8px;border:none;background:#fff3d6;font-weight:bold;}' +
             '#' + PANEL_ID + ' .pr-refresh{cursor:pointer;font-weight:normal;text-decoration:underline;margin-left:8px;}' +
             '#' + PANEL_ID + ' .pr-debug{font-weight:normal;font-size:smaller;}' +
             '.' + INFO_CLASS + '{color:#7a4a00;font-weight:bold;white-space:nowrap;}' +
@@ -499,6 +499,8 @@
         var found = findDetectionDoc(docs);
         if (!found) return false;
         var doc = found.doc;
+        if (doc.__nainwakGiflesRunning && !forceRefresh) return true;
+        doc.__nainwakGiflesRunning = true;
         var nains = found.nains;
         console.log('[nainwak-gifles] tabavat trouvé dans', doc.location ? doc.location.href : '?', '-', nains.length, 'nains');
         injectStyle(doc);
@@ -518,14 +520,6 @@
 
     function main() {
         console.log('[nainwak-gifles] script exécuté sur', location.href);
-        try {
-            var top = window.top;
-            if (top.__nainwakGiflesClaimed) {
-                console.log('[nainwak-gifles] déjà pris en charge par un autre frame, je sors');
-                return;
-            }
-            top.__nainwakGiflesClaimed = true;
-        } catch (e) { /* top cross-origin : on continue quand même */ }
         var attempts = 0;
         (function poll() {
             if (!runOnce(false)) {
