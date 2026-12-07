@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.6.4
+// @version      1.6.5
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -387,7 +387,8 @@
         var style = doc.createElement('style');
         style.id = 'nainwak-gifles-style';
         style.textContent =
-            '#' + PANEL_ID + '{display:inline-block;max-width:100%;margin:0;padding:4px 8px;border:none;background:#fff3d6;font-weight:bold;}' +
+            '#' + PANEL_ID + '{display:block;margin:0;padding:0;border:none;background:transparent;font-weight:bold;}' +
+            '#' + PANEL_ID + ' .pr-inner{display:inline-block;max-width:100%;background:#fff3d6;padding:4px 8px;}' +
             '#' + PANEL_ID + ' .pr-refresh{cursor:pointer;font-weight:normal;text-decoration:underline;margin-left:8px;}' +
             '#' + PANEL_ID + ' .pr-debug{font-weight:normal;font-size:smaller;}' +
             '.' + INFO_CLASS + '{color:#7a4a00;font-weight:bold;white-space:nowrap;}' +
@@ -469,33 +470,35 @@
         giflables.sort(function (a, b) { return b.pr - a.pr; });
         var panel = doc.createElement('div');
         panel.id = PANEL_ID;
+        var inner = doc.createElement('span');
+        inner.className = 'pr-inner';
+        panel.appendChild(inner);
 
         var title = doc.createElement('span');
         title.textContent = '👋 Nains giflables pour toi' +
             (typeof myPr === 'number' ? ' (tes PR : ' + myPr + ', il faut PR cible ≥ ' + (myPr + 5) + ' et ≥ ' + (2 * myPr) + ')' : ' (tes PR : inconnues)') +
             ' — ' + giflables.length + ' dans cette détection : ';
-        panel.appendChild(title);
+        inner.appendChild(title);
 
-        panel.appendChild(doc.createTextNode(giflables.length
+        inner.appendChild(doc.createTextNode(giflables.length
             ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ')
             : 'aucun'));
 
         var debug = doc.createElement('span');
         debug.className = 'pr-debug';
         debug.textContent = ' [pseudo: ' + (myName || '?') + ', classement: ' + Object.keys(prMap).length + ' PR]';
-        panel.appendChild(debug);
+        inner.appendChild(debug);
 
         var refresh = doc.createElement('span');
         refresh.className = 'pr-refresh';
         refresh.textContent = '[mettre à jour les PR]';
         refresh.addEventListener('click', function () { runOnce(true); });
-        panel.appendChild(refresh);
+        inner.appendChild(refresh);
 
-        if (beforeBlock.parentNode) beforeBlock.parentNode.insertBefore(panel, beforeBlock);
-        else {
-            var pd = doc.getElementById('pagedetect');
-            (pd || doc.body).appendChild(panel);
-        }
+        var pd = doc.getElementById('pagedetect');
+        if (pd) pd.insertBefore(panel, pd.firstChild);
+        else if (beforeBlock.parentNode) beforeBlock.parentNode.insertBefore(panel, beforeBlock);
+        else doc.body.appendChild(panel);
     }
 
     function runOnce(forceRefresh) {
