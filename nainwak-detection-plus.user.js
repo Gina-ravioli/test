@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.9
+// @version      2.0.11
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -28,6 +28,16 @@
     var PANEL_ID = 'nainwak-gifles-panel';
     var INFO_CLASS = 'nainwak-detect-info';
     var BIBLIO_DETECTEURS_URL = 'https://www.biblionainwak.com/objets/detecteurs/portee/desc/';
+    var FALLBACK_PORTEES = {
+        'satellite d observation': 15, 'dragon radar': 11, 'jumelle': 11, 'serveur de dt': 10,
+        'sonde spatial': 10, 'attrape reve divin': 9, 'pseudopode': 9, 'pigeon voyageur': 8,
+        'webcam': 7, 'drone de reconnaissance': 6, 'ni tranches ni rondelles': 6,
+        'ordinainteur portable': 6, 'grand livre de la gnf': 5, 'limier': 5, 'sextant': 5,
+        'shauve couris': 5, 'telephone portable': 5, 'tour de garde': 5, 'avion en papier': 4,
+        'bottin telephonique': 4, 'nainwak news': 4, 'neuille de la mort': 4, 'boule de cristal': 3,
+        'l espion': 3, 'television': 3, 'detecteur de metaux': 2, 'tripes de poulet': 2,
+        'pseudopode arrache': 1, 'bandeau noir': 0
+    };
 
     function decodeEntities(text) {
         var el = document.createElement('textarea');
@@ -246,12 +256,18 @@
             return Promise.resolve(cached.data);
         }
         return fetchBiblioPortees().then(function (data) {
+            var merged = {};
+            Object.keys(FALLBACK_PORTEES).forEach(function (k) { merged[k] = FALLBACK_PORTEES[k]; });
+            Object.keys(data || {}).forEach(function (k) { merged[k] = data[k]; });
             try {
-                localStorage.setItem(BIBLIO_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
+                localStorage.setItem(BIBLIO_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: merged }));
             } catch (e) { /* stockage indisponible */ }
-            return data;
+            return merged;
         }).catch(function () {
-            return cached && cached.data ? cached.data : {};
+            if (cached && cached.data) return cached.data;
+            var fb = {};
+            Object.keys(FALLBACK_PORTEES).forEach(function (k) { fb[k] = FALLBACK_PORTEES[k]; });
+            return fb;
         });
     }
 
@@ -314,19 +330,19 @@
     function loadMyDetecteur(forceRefresh, docs) {
         var cached = null;
         try { cached = JSON.parse(localStorage.getItem(MY_DET_CACHE_KEY) || 'null'); } catch (e) { cached = null; }
-        if (!forceRefresh && cached && typeof cached.portee === 'number' && Date.now() - cached.ts < MY_DET_CACHE_TTL) {
+        if (!forceRefresh && cached && cached.nom && typeof cached.portee === 'number' && Date.now() - cached.ts < MY_DET_CACHE_TTL) {
             return Promise.resolve(cached);
         }
         return fetchMyDetecteur(docs).then(function (det) {
-            var out = det ? { nom: det.nom, portee: isNaN(det.portee) ? null : det.portee } : { nom: null, portee: null };
-            if (typeof out.portee === 'number') {
+            var out = det ? { nom: det.nom, portee: isNaN(det.portee) ? null : det.portee } : { nom: null, portee: 1 };
+            if (out.nom && typeof out.portee === 'number') {
                 try {
                     localStorage.setItem(MY_DET_CACHE_KEY, JSON.stringify({ ts: Date.now(), nom: out.nom, portee: out.portee }));
                 } catch (e) { /* stockage indisponible */ }
             }
             return out;
         }).catch(function () {
-            return cached && typeof cached.portee === 'number' ? cached : { nom: null, portee: null };
+            return cached && cached.nom ? cached : { nom: null, portee: 1 };
         });
     }
 
@@ -686,10 +702,10 @@
         });
 
         var myPortee = (myDet && typeof myDet.portee === 'number') ? myDet.portee : 1;
+        if (!Object.keys(biblioPortees).length) console.warn('[nainwak-gifles] table des portées biblio vide');
         var meilleurs = [];
         var yellowPos = [];
         objets.forEach(function (o) {
-            if (!/detecteur/i.test(o.categorie)) return;
             var p = biblioPortees[normalizeName(o.nom)];
             if (typeof p === 'number' && p > myPortee) {
                 meilleurs.push({ nom: o.nom, portee: p, x: o.x, y: o.y });
