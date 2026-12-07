@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.5.2
+// @version      1.6.0
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -37,6 +37,53 @@
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, ' ')
             .trim();
+    }
+
+    function unquote(s) {
+        if (s.length >= 2 && (s[0] === '"' || s[0] === "'") && s[s.length - 1] === s[0]) {
+            return s.slice(1, -1).replace(/\\(.)/g, '$1');
+        }
+        return s;
+    }
+
+    function splitJsArray(str) {
+        var fields = [];
+        var current = '';
+        var quote = null;
+        for (var i = 0; i < str.length; i++) {
+            var c = str[i];
+            if (quote) {
+                if (c === '\\') {
+                    current += c + (str[++i] || '');
+                } else {
+                    if (c === quote) quote = null;
+                    current += c;
+                }
+            } else if (c === '"' || c === "'") {
+                quote = c;
+                current += c;
+            } else if (c === ',') {
+                fields.push(unquote(current.trim()));
+                current = '';
+            } else {
+                current += c;
+            }
+        }
+        if (current.trim() !== '') fields.push(unquote(current.trim()));
+        return fields;
+    }
+
+    function parseTabavat(html) {
+        var nains = [];
+        var regex = /tabavat\[\d+\]\s*=\s*\[([\s\S]*?)\];/g;
+        var match;
+        while ((match = regex.exec(html)) !== null) {
+            var fields = splitJsArray(match[1]);
+            if (fields.length >= 3) {
+                nains.push({ id: fields[0], photo: fields[1], nom: fields[2] });
+            }
+        }
+        return nains;
     }
 
     function parseScorePage(html, map) {
@@ -130,6 +177,16 @@
         return docs;
     }
 
+    function findDetectionDoc(docs) {
+        for (var i = 0; i < docs.length; i++) {
+            try {
+                var nains = parseTabavat(docs[i].documentElement.innerHTML);
+                if (nains.length) return { doc: docs[i], nains: nains };
+            } catch (e) { /* ignore */ }
+        }
+        return null;
+    }
+
     function findMyName(docs) {
         for (var i = 0; i < docs.length; i++) {
             try {
@@ -188,7 +245,8 @@
     }
 
     function fetchMyInfo() {
-        var candidates = persoUrlCandidates();
+        var candidates = [];
+        try { candidates = persoUrlCandidates(); } catch (e) { /* ignore */ }
         var chain = Promise.resolve(null);
         candidates.forEach(function (url) {
             chain = chain.then(function (info) {
@@ -315,35 +373,33 @@
         doc.head.appendChild(style);
     }
 
-    function findNainBlocks(doc) {
-        var pattern = /Longueur\s*:\s*[\d.,]+|\(Niveau\s*:\s*\d+/i;
+    function findNainElement(doc, nom) {
         var all = doc.querySelectorAll('*');
-        var blocks = [];
+        var best = null;
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
-            if (!pattern.test(el.textContent || '')) continue;
+            var t = el.textContent || '';
+            if (t.indexOf(nom) === -1) continue;
+            if (t.length > 400) continue;
             var nested = false;
             for (var j = 0; j < el.children.length; j++) {
-                if (pattern.test(el.children[j].textContent || '')) { nested = true; break; }
+                if ((el.children[j].textContent || '').indexOf(nom) !== -1) { nested = true; break; }
             }
-            if (!nested) blocks.push(el);
+            if (!nested) { best = el; break; }
         }
-        return blocks;
+        return best;
     }
 
-    function extractNainName(text) {
-        var t = text.replace(/ /g, ' ');
-        var m = /(?:\[[^\]]*\]\s*)+([^\[\(]+?)\s*-\s*Longueur\s*:/i.exec(t) ||
-                /([^\[\(]+?)\s*-\s*Longueur\s*:/i.exec(t) ||
-                /(?:\[[^\]]*\]\s*)+([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(t) ||
-                /([^\[\]\(]+)\(Niveau\s*:\s*\d+/.exec(t);
-        if (!m) return null;
-        var name = m[1].trim();
-        if (name.indexOf(']') !== -1) name = name.slice(name.lastIndexOf(']') + 1).trim();
-        return name || null;
+    function nainLineContainer(el) {
+        var cur = el;
+        while (cur && cur.parentNode && cur.parentNode.id !== 'pagedetect' && cur.parentNode !== cur.ownerDocument.body) {
+            if (/(distance|Longueur|Attaquer|Écrire|Gifler)/i.test(cur.textContent || '')) return cur;
+            cur = cur.parentNode;
+        }
+        return cur || el;
     }
 
-    function annotate(doc, blocks, prMap, myPr, slaps, myName) {
+    function annotate(doc, nains, prMap, myPr, slaps, myName) {
         doc.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
         var oldPanel = doc.getElementById(PANEL_ID);
         if (oldPanel) oldPanel.remove();
@@ -352,26 +408,32 @@
         var adjustedMyPr = (typeof myPr === 'number') ? Math.max(0, myPr - slaps.received) : myPr;
 
         var giflables = [];
+        var firstLine = null;
 
-        blocks.forEach(function (block) {
-            var text = (block.textContent || '').replace(/ /g, ' ');
-            var nom = extractNainName(text);
-            if (!nom) return;
-            var pr = effectivePr(prMap, slaps, nom);
+        nains.forEach(function (nain) {
+            var el = findNainElement(doc, nain.nom);
+            if (!el) return;
+            var line = nainLineContainer(el);
+            if (!firstLine) firstLine = line;
+            var pr = effectivePr(prMap, slaps, nain.nom);
             var giflable = isGiflable(adjustedMyPr, pr);
             var span = doc.createElement('span');
             span.className = INFO_CLASS;
             var prText = (typeof pr === 'number') ? 'PR : ' + pr : 'PR : ?';
             if (typeof pr === 'number' && pr >= 50) span.classList.add('pr-high');
             span.textContent = (giflable ? ' 👋 giflable — ' : ' — ') + prText;
-            block.appendChild(span);
+            el.appendChild(span);
             if (giflable) {
-                block.classList.add('giflable');
-                giflables.push({ nom: nom, pr: pr });
+                line.classList.add('giflable');
+                giflables.push({ nom: nain.nom, pr: pr });
             }
         });
 
-        if (blocks.length) insertPanel(doc, giflables, blocks[0], adjustedMyPr, prMap, myName);
+        if (firstLine) {
+            var anchor = firstLine;
+            while (anchor.parentNode && anchor.parentNode.id !== 'pagedetect' && anchor.parentNode !== doc.body) anchor = anchor.parentNode;
+            insertPanel(doc, giflables, anchor, adjustedMyPr, prMap, myName);
+        }
         return giflables.length;
     }
 
@@ -398,39 +460,34 @@
         var refresh = doc.createElement('span');
         refresh.className = 'pr-refresh';
         refresh.textContent = '[mettre à jour les PR]';
-        refresh.addEventListener('click', function () {
-            runOnce(true);
-        });
+        refresh.addEventListener('click', function () { runOnce(true); });
         panel.appendChild(refresh);
 
-        beforeBlock.parentNode.insertBefore(panel, beforeBlock);
+        if (beforeBlock.parentNode) beforeBlock.parentNode.insertBefore(panel, beforeBlock);
+        else {
+            var pd = doc.getElementById('pagedetect');
+            (pd || doc.body).appendChild(panel);
+        }
     }
 
     function runOnce(forceRefresh) {
         var docs = collectDocs();
-        var best = null;
-        docs.forEach(function (d) {
-            try {
-                var blocks = findNainBlocks(d);
-                if (blocks.length && (!best || blocks.length > best.blocks.length)) {
-                    best = { doc: d, blocks: blocks };
-                }
-            } catch (e) { /* ignore */ }
-        });
-        if (!best) return false;
-        var doc = best.doc;
-        console.log('[nainwak-gifles] détection trouvée dans', doc.location ? doc.location.href : '?', '-', best.blocks.length, 'nains');
+        var found = findDetectionDoc(docs);
+        if (!found) return false;
+        var doc = found.doc;
+        var nains = found.nains;
+        console.log('[nainwak-gifles] tabavat trouvé dans', doc.location ? doc.location.href : '?', '-', nains.length, 'nains');
         injectStyle(doc);
         var myName = findMyName(docs);
         Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh)]).then(function (results) {
             var prMap = results[0];
             var myPr = resolveMyPr(prMap, myName, results[1]);
             var slaps = registerGifleEvents(docs, myName);
-            var n = annotate(doc, best.blocks, prMap, myPr, slaps, myName);
+            var n = annotate(doc, nains, prMap, myPr, slaps, myName);
             console.log('[nainwak-gifles] annoté: pseudo=' + myName, 'myPr=' + myPr, 'classement=' + Object.keys(prMap).length, 'PR, giflables=' + n);
         }).catch(function (e) {
             console.error('[nainwak-gifles] erreur chargement PR, annotation sans PR:', e);
-            annotate(doc, best.blocks, {}, null, loadSlaps(), myName);
+            annotate(doc, nains, {}, null, loadSlaps(), myName);
         });
         return true;
     }
@@ -441,7 +498,7 @@
         (function poll() {
             if (!runOnce(false)) {
                 if (++attempts < 20) setTimeout(poll, 500);
-                else console.log('[nainwak-gifles] aucune ligne de détection trouvée dans', collectDocs().length, 'documents');
+                else console.log('[nainwak-gifles] aucun tabavat trouvé dans', collectDocs().length, 'documents');
             }
         })();
     }
