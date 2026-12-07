@@ -1,12 +1,12 @@
 // ==UserScript==
-// @name         Nainwak - Détection : nains giflables, PR, détecteurs & mainco
+// @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      1.7.0
+// @version      2.0.0
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
-// @downloadURL  https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js
-// @updateURL    https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-gifles-pr.user.js
+// @downloadURL  https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-plus.user.js
+// @updateURL    https://raw.githubusercontent.com/Gina-ravioli/test/vibe/nainwak-detect-gifles-pr-87d0d1/nainwak-detection-plus.user.js
 // @grant        GM.xmlHttpRequest
 // @connect      www.biblionainwak.com
 // @run-at       document-idle
@@ -257,7 +257,7 @@
         if (!forceRefresh && cached && typeof cached.portee === 'number' && Date.now() - cached.ts < MY_DET_CACHE_TTL) {
             return Promise.resolve(cached);
         }
-        return fetch(location.origin + '/jeu/invent.php', { credentials: 'include' })
+        return fetch(location.origin + '/jeu/invent.php' + location.search, { credentials: 'include' })
             .then(function (r) { return r.text(); })
             .then(function (html) {
                 var det = parseInventaire(html);
@@ -510,9 +510,10 @@
         var style = doc.createElement('style');
         style.id = 'nainwak-gifles-mapstyle';
         style.textContent =
-            '@keyframes nwgblink{50%{opacity:.15;}}' +
-            '.nwg-blink-yellow{animation:nwgblink 1s infinite;background-color:rgba(255,235,59,.75) !important;}' +
-            '.nwg-blink-blue{animation:nwgblink 1s infinite;background-color:rgba(3,169,244,.75) !important;}';
+            '@keyframes nwgblinkY{0%,100%{box-shadow:inset 0 0 0 3px rgba(255,238,0,.95);}50%{box-shadow:inset 0 0 0 3px rgba(255,238,0,0);}}' +
+            '@keyframes nwgblinkB{0%,100%{box-shadow:inset 0 0 0 3px rgba(3,169,244,.95);}50%{box-shadow:inset 0 0 0 3px rgba(3,169,244,0);}}' +
+            '.nwg-blink-yellow{animation:nwgblinkY 1s infinite;}' +
+            '.nwg-blink-blue{animation:nwgblinkB 1s infinite;}';
         doc.head.appendChild(style);
     }
 
@@ -648,11 +649,6 @@
             inner.appendChild(line);
         }
 
-        addLine('👋 Nains giflables pour toi' +
-            (typeof myPr === 'number' ? ' (tes PR : ' + myPr + ', il faut PR cible ≥ ' + (myPr + 5) + ' et ≥ ' + (2 * myPr) + ')' : ' (tes PR : inconnues)') +
-            ' — ' + giflables.length + ' dans cette détection : ' +
-            (giflables.length ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ') : 'aucun'));
-
         if (meilleurs.length) {
             var myPortee = (myDet && typeof myDet.portee === 'number') ? myDet.portee : 1;
             addLine('🔭 Détecteurs meilleurs que le tien (portée ' + myPortee + ') : ' +
@@ -665,6 +661,11 @@
                 maincos.map(function (m) { return 'pos ' + m.x + ',' + m.y; }).join(' ; ') +
                 ' — clignotent en bleu sur la map');
         }
+
+        addLine('👋 Nains giflables pour toi' +
+            (typeof myPr === 'number' ? ' (tes PR : ' + myPr + ', il faut PR cible ≥ ' + (myPr + 5) + ' et ≥ ' + (2 * myPr) + ')' : ' (tes PR : inconnues)') +
+            ' — ' + giflables.length + ' dans cette détection : ' +
+            (giflables.length ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ') : 'aucun'));
 
         var debug = doc.createElement('span');
         debug.className = 'pr-debug';
