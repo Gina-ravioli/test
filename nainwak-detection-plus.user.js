@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.4
+// @version      2.0.5
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -238,18 +238,15 @@
 
     function parseInventaire(html) {
         var det = null;
-        var mipCount = 0;
         var regex = /mip\(([\s\S]*?)\);/g;
         var match;
         while ((match = regex.exec(html)) !== null) {
-            mipCount++;
             var f = splitJsArray(match[1]);
             if (f.length < 6) continue;
             if (!/d[ée]tecteur/i.test(f[5])) continue;
             var entry = { nom: f[1], model: f[4], portee: parseInt(f[7], 10) };
             if (!det || (entry.model === 'bonnet' && det.model !== 'bonnet')) det = entry;
         }
-        console.log('[nainwak-gifles] inventaire: ' + mipCount + ' mip(), détecteur:', JSON.stringify(det));
         return det;
     }
 
@@ -308,10 +305,8 @@
                     localStorage.setItem(MY_DET_CACHE_KEY, JSON.stringify({ ts: Date.now(), nom: out.nom, portee: out.portee }));
                 } catch (e) { /* stockage indisponible */ }
             }
-            console.log('[nainwak-gifles] mon détecteur:', JSON.stringify(out));
             return out;
         }).catch(function () {
-            console.log('[nainwak-gifles] mon détecteur: introuvable, repli');
             return cached && typeof cached.portee === 'number' ? cached : { nom: null, portee: null };
         });
     }
@@ -542,7 +537,6 @@
             '#' + PANEL_ID + ' .pr-inner{display:inline-block;max-width:100%;background:#fff3d6;padding:4px 8px;}' +
             '#' + PANEL_ID + ' .pr-line{display:block;}' +
             '#' + PANEL_ID + ' .pr-refresh{cursor:pointer;font-weight:normal;text-decoration:underline;margin-left:8px;}' +
-            '#' + PANEL_ID + ' .pr-debug{font-weight:normal;font-size:smaller;}' +
             '.' + INFO_CLASS + '{color:#7a4a00;font-weight:bold;white-space:nowrap;}' +
             '.' + INFO_CLASS + '.pr-high{color:#c00;}' +
             '.giflable{background:#e6ffe6 !important;}';
@@ -674,11 +668,11 @@
 
         markMap(docs, yellowPos, bluePos);
 
-        insertPanel(doc, giflables, adjustedMyPr, prMap, myName, myDet, meilleurs, maincos);
+        insertPanel(doc, giflables, adjustedMyPr, myDet, meilleurs, maincos);
         return giflables.length;
     }
 
-    function insertPanel(doc, giflables, myPr, prMap, myName, myDet, meilleurs, maincos) {
+    function insertPanel(doc, giflables, myPr, myDet, meilleurs, maincos) {
         giflables.sort(function (a, b) { return b.pr - a.pr; });
         var panel = doc.createElement('div');
         panel.id = PANEL_ID;
@@ -711,11 +705,6 @@
             ' — ' + giflables.length + ' dans cette détection : ' +
             (giflables.length ? giflables.map(function (g) { return g.nom + ' (PR : ' + g.pr + ')'; }).join(', ') : 'aucun'));
 
-        var debug = doc.createElement('span');
-        debug.className = 'pr-debug';
-        debug.textContent = ' [pseudo: ' + (myName || '?') + ', classement: ' + Object.keys(prMap).length + ' PR]';
-        inner.appendChild(debug);
-
         var refresh = doc.createElement('span');
         refresh.className = 'pr-refresh';
         refresh.textContent = '[mettre à jour les PR]';
@@ -736,7 +725,6 @@
         doc.__nainwakGiflesRunning = true;
         var nains = found.nains;
         var objets = found.objets;
-        console.log('[nainwak-gifles] tabavat trouvé dans', doc.location ? doc.location.href : '?', '-', nains.length, 'nains,', objets.length, 'objets');
         injectStyle(doc);
         var myName = findMyName(docs);
         Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh), loadMyDetecteur(forceRefresh, docs), loadBiblioPortees(forceRefresh)]).then(function (results) {
@@ -753,11 +741,9 @@
                 nains.forEach(function (n) { if (n.distance > maxDist) maxDist = n.distance; });
                 objets.forEach(function (o) { var d = parseInt(o.distance, 10) || 0; if (d > maxDist) maxDist = d; });
                 myDet.portee = maxDist;
-                console.log('[nainwak-gifles] portée estimée depuis la détection:', maxDist);
             }
             var slaps = registerGifleEvents(docs, myName);
-            var n = annotate(doc, nains, objets, prMap, myPr, slaps, myName, myDet, biblioPortees, docs);
-            console.log('[nainwak-gifles] annoté: pseudo=' + myName, 'myPr=' + myPr, 'classement=' + Object.keys(prMap).length, 'PR, giflables=' + n);
+            annotate(doc, nains, objets, prMap, myPr, slaps, myName, myDet, biblioPortees, docs);
         }).catch(function (e) {
             console.error('[nainwak-gifles] erreur chargement, annotation sans PR:', e);
             annotate(doc, nains, objets, {}, null, loadSlaps(), myName, { nom: null, portee: 1 }, {}, docs);
@@ -766,12 +752,10 @@
     }
 
     function main() {
-        console.log('[nainwak-gifles] script exécuté sur', location.href);
         var attempts = 0;
         (function poll() {
             if (!runOnce(false)) {
                 if (++attempts < 20) setTimeout(poll, 500);
-                else console.log('[nainwak-gifles] aucun tabavat trouvé dans', collectDocs().length, 'documents');
             }
         })();
     }
