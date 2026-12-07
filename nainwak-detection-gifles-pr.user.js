@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.6.5
+// @version      1.6.6
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -459,9 +459,7 @@
         });
 
         if (firstLine) {
-            var anchor = firstLine;
-            while (anchor.parentNode && anchor.parentNode.id !== 'pagedetect' && anchor.parentNode !== doc.body) anchor = anchor.parentNode;
-            insertPanel(doc, giflables, anchor, adjustedMyPr, prMap, myName);
+            insertPanel(doc, giflables, firstLine, adjustedMyPr, prMap, myName);
         }
         return giflables.length;
     }
@@ -495,10 +493,12 @@
         refresh.addEventListener('click', function () { runOnce(true); });
         inner.appendChild(refresh);
 
-        var pd = doc.getElementById('pagedetect');
-        if (pd) pd.insertBefore(panel, pd.firstChild);
-        else if (beforeBlock.parentNode) beforeBlock.parentNode.insertBefore(panel, beforeBlock);
-        else doc.body.appendChild(panel);
+        if (beforeBlock && beforeBlock.parentNode) beforeBlock.parentNode.insertBefore(panel, beforeBlock);
+        else {
+            var pd = doc.getElementById('pagedetect');
+            if (pd) pd.insertBefore(panel, pd.firstChild);
+            else doc.body.appendChild(panel);
+        }
     }
 
     function runOnce(forceRefresh) {
