@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.6.6
+// @version      1.6.7
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -421,11 +421,12 @@
 
     function nainLineContainer(el) {
         var cur = el;
+        var line = el;
         while (cur && cur.parentNode && cur.parentNode.id !== 'pagedetect' && cur.parentNode !== cur.ownerDocument.body) {
-            if (/(distance|Longueur|Attaquer|Écrire|Gifler)/i.test(cur.textContent || '')) return cur;
             cur = cur.parentNode;
+            if (/(distance|Longueur|Attaquer|Écrire|Gifler)/i.test(cur.textContent || '')) line = cur;
         }
-        return cur || el;
+        return line;
     }
 
     function annotate(doc, nains, prMap, myPr, slaps, myName) {
