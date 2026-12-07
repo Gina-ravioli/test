@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection : nains giflables & PR
 // @namespace    https://www.nainwak.com/
-// @version      1.6.0
+// @version      1.6.1
 // @description  Sur la page de détection de Nainwak, affiche les points de ridicule (PR) de chaque nain détecté et signale ceux que vous pouvez gifler (PR cible >= vos PR + 5 et >= 2x vos PR). La PR d'un nain giflé est décrémentée localement (compteur), sans recharger le classement.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -193,6 +193,11 @@
                 var doc = docs[i];
                 var input = doc.querySelector('input[name="nvNain"]');
                 if (input && input.getAttribute('value')) return input.getAttribute('value');
+                if (doc.body) {
+                    var text = doc.body.textContent || '';
+                    var m = /pseudo\s*:\s*([^\n|<]{1,50})/i.exec(text);
+                    if (m && normalizeName(m[1])) return m[1].trim();
+                }
                 var href = doc.location ? doc.location.href : '';
                 if (/menu/i.test(href)) {
                     var links = doc.querySelectorAll('a[href]');
@@ -202,8 +207,8 @@
                         }
                     }
                     if (doc.body) {
-                        var m = /(?:bonjour|bienvenue)[,:]?\s*([^\n!<]+)/i.exec(doc.body.textContent || '');
-                        if (m) return m[1].trim();
+                        var m2 = /(?:bonjour|bienvenue)[,:]?\s*([^\n!<]+)/i.exec(doc.body.textContent || '');
+                        if (m2) return m2[1].trim();
                     }
                 }
             } catch (e) { /* ignore */ }
@@ -347,11 +352,23 @@
         return slaps;
     }
 
-    function effectivePr(prMap, slaps, name) {
+    function lookupPr(prMap, name) {
         var key = normalizeName(name);
-        var base = prMap[key];
-        if (typeof base !== 'number') return undefined;
-        return Math.max(0, base - (slaps.given[key] || 0));
+        if (typeof prMap[key] === 'number') return { pr: prMap[key], key: key };
+        var keys = Object.keys(prMap);
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            if (k.length >= 4 && (key.slice(-k.length - 1) === ' ' + k || k.slice(-key.length - 1) === ' ' + key)) {
+                return { pr: prMap[k], key: k };
+            }
+        }
+        return null;
+    }
+
+    function effectivePr(prMap, slaps, name) {
+        var found = lookupPr(prMap, name);
+        if (!found) return undefined;
+        return Math.max(0, found.pr - (slaps.given[found.key] || 0));
     }
 
     function isGiflable(myPr, targetPr) {
@@ -374,20 +391,25 @@
     }
 
     function findNainElement(doc, nom) {
-        var all = doc.querySelectorAll('*');
-        var best = null;
+        var scope = doc.getElementById('pagedetect') || doc;
+        var all = scope.querySelectorAll('*');
+        var norm = normalizeName(nom);
+        var fallback = null;
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
-            var t = el.textContent || '';
-            if (t.indexOf(nom) === -1) continue;
-            if (t.length > 400) continue;
+            var t = (el.textContent || '').replace(/ /g, ' ').trim();
+            if (!t || t.length > 400 || t.indexOf(nom) === -1) continue;
             var nested = false;
             for (var j = 0; j < el.children.length; j++) {
                 if ((el.children[j].textContent || '').indexOf(nom) !== -1) { nested = true; break; }
             }
-            if (!nested) { best = el; break; }
+            if (nested) continue;
+            var stripped = t.replace(/^(\[[^\]]*\]\s*)+/, '');
+            var head = stripped.split(/\s+-\s+|\s*\(/)[0];
+            if (normalizeName(head) === norm) return el;
+            if (!fallback) fallback = el;
         }
-        return best;
+        return fallback;
     }
 
     function nainLineContainer(el) {
@@ -494,6 +516,14 @@
 
     function main() {
         console.log('[nainwak-gifles] script exécuté sur', location.href);
+        try {
+            var top = window.top;
+            if (top.__nainwakGiflesClaimed) {
+                console.log('[nainwak-gifles] déjà pris en charge par un autre frame, je sors');
+                return;
+            }
+            top.__nainwakGiflesClaimed = true;
+        } catch (e) { /* top cross-origin : on continue quand même */ }
         var attempts = 0;
         (function poll() {
             if (!runOnce(false)) {
