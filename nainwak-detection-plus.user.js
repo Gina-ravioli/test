@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.2
+// @version      2.0.3
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -253,19 +253,37 @@
         return det;
     }
 
-    function inventUrlCandidates() {
+    function sessionId(docs) {
+        var urls = [location.href];
+        (docs || []).forEach(function (d) {
+            try {
+                var links = d.querySelectorAll('a[href]');
+                for (var i = 0; i < links.length && i < 50; i++) urls.push(links[i].getAttribute('href') || '');
+            } catch (e) { /* ignore */ }
+        });
+        for (var j = 0; j < urls.length; j++) {
+            var m = /[?&]IDS=([a-f0-9]+)/i.exec(urls[j]);
+            if (m) return m[1];
+        }
+        return null;
+    }
+
+    function inventUrlCandidates(docs) {
         var dir = location.pathname.replace(/[^/]*$/, '');
-        var candidates = [
-            location.origin + '/jeu/invent.php' + location.search,
-            location.origin + dir + 'invent.php' + location.search,
-            location.origin + '/jeu/invent.php'
-        ];
+        var sid = sessionId(docs);
+        var candidates = [];
+        if (sid) {
+            candidates.push(location.origin + '/jeu/invent.php?IDS=' + sid);
+            candidates.push(location.origin + dir + 'invent.php?IDS=' + sid);
+        }
+        candidates.push(location.origin + '/jeu/invent.php' + location.search);
+        candidates.push(location.origin + '/jeu/invent.php');
         return candidates.filter(function (v, i, a) { return a.indexOf(v) === i; });
     }
 
-    function fetchMyDetecteur() {
+    function fetchMyDetecteur(docs) {
         var chain = Promise.resolve(null);
-        inventUrlCandidates().forEach(function (url) {
+        inventUrlCandidates(docs).forEach(function (url) {
             chain = chain.then(function (det) {
                 if (det) return det;
                 return fetch(url, { credentials: 'include' })
@@ -277,13 +295,13 @@
         return chain;
     }
 
-    function loadMyDetecteur(forceRefresh) {
+    function loadMyDetecteur(forceRefresh, docs) {
         var cached = null;
         try { cached = JSON.parse(localStorage.getItem(MY_DET_CACHE_KEY) || 'null'); } catch (e) { cached = null; }
         if (!forceRefresh && cached && typeof cached.portee === 'number' && Date.now() - cached.ts < MY_DET_CACHE_TTL) {
             return Promise.resolve(cached);
         }
-        return fetchMyDetecteur().then(function (det) {
+        return fetchMyDetecteur(docs).then(function (det) {
             var out = det ? { nom: det.nom, portee: isNaN(det.portee) ? null : det.portee } : { nom: null, portee: null };
             if (typeof out.portee === 'number') {
                 try {
@@ -721,7 +739,7 @@
         console.log('[nainwak-gifles] tabavat trouvé dans', doc.location ? doc.location.href : '?', '-', nains.length, 'nains,', objets.length, 'objets');
         injectStyle(doc);
         var myName = findMyName(docs);
-        Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh), loadMyDetecteur(forceRefresh), loadBiblioPortees(forceRefresh)]).then(function (results) {
+        Promise.all([loadPrMap(forceRefresh), loadMyInfo(forceRefresh), loadMyDetecteur(forceRefresh, docs), loadBiblioPortees(forceRefresh)]).then(function (results) {
             var prMap = results[0];
             var myPr = resolveMyPr(prMap, myName, results[1]);
             var myDet = results[2] || { nom: null, portee: null };
