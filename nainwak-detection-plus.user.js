@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.6
+// @version      2.0.7
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -635,7 +635,28 @@
         }
     }
 
+    var lastCtx = null;
+
+    function observeMutations(doc) {
+        if (doc.__nwgObserver) return;
+        var pd = doc.getElementById('pagedetect');
+        if (!pd) return;
+        var timer = null;
+        var obs = new MutationObserver(function () {
+            if (!lastCtx || lastCtx.doc !== doc) return;
+            clearTimeout(timer);
+            timer = setTimeout(function () {
+                var c = lastCtx;
+                if (c.doc.__nwgObserver) c.doc.__nwgObserver.disconnect();
+                annotate(c.doc, c.nains, c.objets, c.prMap, c.myPr, c.slaps, c.myName, c.myDet, c.biblioPortees, c.docs);
+            }, 300);
+        });
+        obs.observe(pd, { childList: true, subtree: true });
+        doc.__nwgObserver = obs;
+    }
+
     function annotate(doc, nains, objets, prMap, myPr, slaps, myName, myDet, biblioPortees, docs) {
+        if (doc.__nwgObserver) doc.__nwgObserver.disconnect();
         doc.querySelectorAll('.' + INFO_CLASS).forEach(function (el) { el.remove(); });
         var oldPanel = doc.getElementById(PANEL_ID);
         if (oldPanel) oldPanel.remove();
@@ -688,6 +709,7 @@
         markMap(docs, yellowPos, bluePos);
 
         insertPanel(doc, giflables, adjustedMyPr, myDet, meilleurs, maincos);
+        observeMutations(doc);
         return giflables.length;
     }
 
