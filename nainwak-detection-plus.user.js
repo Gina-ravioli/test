@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.3
+// @version      2.0.4
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -744,7 +744,7 @@
             var myPr = resolveMyPr(prMap, myName, results[1]);
             var myDet = results[2] || { nom: null, portee: null };
             var biblioPortees = results[3] || {};
-            if (myDet && myDet.portee === null && myDet.nom) {
+            if (myDet && myDet.nom && (myDet.portee === null || myDet.portee === 0)) {
                 var bp = biblioPortees[normalizeName(myDet.nom)];
                 if (typeof bp === 'number') myDet.portee = bp;
             }
