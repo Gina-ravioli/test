@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nainwak - Détection+ : PR, gifles, détecteurs & mainco
 // @namespace    https://www.nainwak.com/
-// @version      2.0.13
+// @version      2.0.14
 // @description  Sur la page de détection de Nainwak : PR de chaque nain, nains giflables (PR cible >= vos PR + 5 et >= 2x vos PR), détecteurs meilleurs que le vôtre (portées Biblionainwak) et main collantes, avec clignotants jaune/bleu sur la map.
 // @match        *://www.nainwak.com/*
 // @match        *://nainwak.com/*
@@ -594,14 +594,17 @@
         var scope = doc.getElementById('pagedetect') || doc;
         var all = scope.querySelectorAll('*');
         var norm = normalizeName(nom);
+        var nomLow = nom.toLowerCase();
         var fallback = null;
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
             var t = (el.textContent || '').replace(/ /g, ' ').trim();
-            if (!t || t.length > 400 || t.indexOf(nom) === -1) continue;
+            if (!t || t.length > 400) continue;
+            var tLow = t.toLowerCase();
+            if (tLow.indexOf(nomLow) === -1) continue;
             var nested = false;
             for (var j = 0; j < el.children.length; j++) {
-                if ((el.children[j].textContent || '').indexOf(nom) !== -1) { nested = true; break; }
+                if ((el.children[j].textContent || '').toLowerCase().indexOf(nomLow) !== -1) { nested = true; break; }
             }
             if (nested) continue;
             var stripped = t.replace(/^(\[[^\]]*\]\s*)+/, '');
